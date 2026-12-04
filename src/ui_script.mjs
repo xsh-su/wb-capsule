@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.5.2';
+export const UI_VERSION = 'wb-capsule-1.5.3';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -411,7 +411,7 @@ export function buildInjectorBootstrap() {
           pointer-events: none;
           z-index: 0;
         }
-        :host([data-skin="terminal"]) .pop > * { position: relative; z-index: 1; }
+        :host([data-skin="terminal"]) .pop > :not(.wb-sweep-canvas) { position: relative; z-index: 1; }
         :host([data-skin="cyber"]) .pop::before {
           content: "";
           position: absolute;
@@ -611,9 +611,9 @@ export function buildInjectorBootstrap() {
           image-rendering: pixelated; pointer-events: none; display: block;
         }
         .wb-sweep-canvas {
-          position: absolute; inset: 0; width: 100%; height: 100%;
+          position: absolute !important; inset: 0 !important; width: 100% !important; height: 100% !important;
           image-rendering: pixelated; pointer-events: none; display: block;
-          z-index: 30; border-radius: inherit;
+          z-index: 30 !important; border-radius: inherit;
         }
         .ctx-dither-banner {
           position: relative; height: 56px; margin: -12px -14px 10px;

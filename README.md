@@ -1,4 +1,4 @@
-# wb-capsule (v1.5.2)
+# wb-capsule (v1.5.3)
 
 WorkBuddy 专属的 **实时上下文与缓存仪表盘 + 增强模型选择菜单 + 可切皮肤与 `@_crisjav` 同款 Dither Waves 点阵波纹扫屏转场 & 3D 微倾动效**（支持 **macOS** 与 **Windows** 双平台，零第三方依赖，不修改 WorkBuddy 安装包本体）。
 
