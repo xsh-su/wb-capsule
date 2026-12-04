@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.1';
+export const UI_VERSION = 'wb-capsule-1.6.2';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -655,6 +655,10 @@ export function buildInjectorBootstrap() {
           border: 1px solid rgba(255, 255, 255, 0.14);
           backdrop-filter: blur(6px);
         }
+        :host([data-theme="light"]) .dither-tag {
+          background: rgba(255, 255, 255, 0.82); color: rgba(18, 22, 34, 0.88);
+          border-color: rgba(18, 22, 34, 0.14);
+        }
         .m-dither-banner {
           position: relative; height: 38px; margin: -6px -6px 6px;
           border-radius: 12px 12px 0 0; overflow: hidden;
@@ -786,7 +790,8 @@ export function buildInjectorBootstrap() {
           if (softFade) level *= 0.90;
           const idx = (y * w + x) * 4;
           if (crest) {
-            data[idx] = c3[0]; data[idx + 1] = c3[1]; data[idx + 2] = c3[2]; data[idx + 3] = isLight ? 230 : 255;
+            const cr = isLight ? c1 : c3;
+            data[idx] = cr[0]; data[idx + 1] = cr[1]; data[idx + 2] = cr[2]; data[idx + 3] = isLight ? 245 : 255;
           } else {
             const scaled = Math.max(0, Math.min(1, level)) * 3;
             const band = Math.floor(scaled);
@@ -795,11 +800,13 @@ export function buildInjectorBootstrap() {
             if (pick <= 0) {
               data[idx + 3] = 0;
             } else {
-              const col = pick === 1 ? c0 : (pick === 2 ? c1 : c2);
+              const col = isLight
+                ? (pick === 1 ? c2 : (pick === 2 ? c1 : c0))
+                : (pick === 1 ? c0 : (pick === 2 ? c1 : c2));
               data[idx] = col[0];
               data[idx + 1] = col[1];
               data[idx + 2] = col[2];
-              data[idx + 3] = isLight ? (pick === 1 ? 130 : 205) : (pick === 1 ? 185 : 245);
+              data[idx + 3] = isLight ? (pick === 1 ? 155 : 220) : (pick === 1 ? 185 : 245);
             }
           }
         }
@@ -814,20 +821,33 @@ export function buildInjectorBootstrap() {
       }
     }
 
+    function syncCanvasGrid(canvas, cellPx = 2.5) {
+      if (!canvas) return;
+      const rect = canvas.getBoundingClientRect();
+      if (!rect || rect.width < 4 || rect.height < 4) return;
+      const tw = Math.max(12, Math.min(220, Math.round(rect.width / cellPx)));
+      const th = Math.max(8, Math.min(80, Math.round(rect.height / cellPx)));
+      if (canvas.width !== tw) canvas.width = tw;
+      if (canvas.height !== th) canvas.height = th;
+    }
+
     function paintDitherOnce() {
       const light = isLightTheme();
       const surge = state.ditherSurge;
       const tiltX = state.ditherTiltX;
       const sliderCanvas = modelPop.querySelector('#m-dither-canvas');
       if (sliderCanvas && modelPop.classList.contains('open')) {
+        syncCanvasGrid(sliderCanvas, 2.5);
         drawDitherCanvas(sliderCanvas, state.effectStyle, state.ditherPhase, state.ditherPalette, state.ditherEnergy, light, false, surge, tiltX);
       }
       const modelTopCanvas = modelPop.querySelector('#m-top-dither-canvas');
       if (modelTopCanvas && modelPop.classList.contains('open')) {
+        syncCanvasGrid(modelTopCanvas, 2.5);
         drawDitherCanvas(modelTopCanvas, state.effectStyle, state.ditherPhase * 0.92 + 0.8, state.ditherPalette, 0.88, light, false, surge, tiltX);
       }
       const ctxCanvas = ctxPop.querySelector('#ctx-dither-canvas');
       if (ctxCanvas && ctxPop.classList.contains('open')) {
+        syncCanvasGrid(ctxCanvas, 2.5);
         drawDitherCanvas(ctxCanvas, state.effectStyle, state.ditherPhase * 0.88, state.ditherPalette, 0.88, light, false, surge, tiltX);
       }
     }
@@ -943,17 +963,20 @@ export function buildInjectorBootstrap() {
             intensity *= fadeOut;
 
             if (isLeading && intensity > bayer * 0.55) {
-              data[idx] = c3[0]; data[idx + 1] = c3[1]; data[idx + 2] = c3[2];
-              data[idx + 3] = Math.round((light ? 210 : 245) * fadeOut);
+              const lc = light ? c1 : c3;
+              data[idx] = lc[0]; data[idx + 1] = lc[1]; data[idx + 2] = lc[2];
+              data[idx + 3] = Math.round((light ? 225 : 245) * fadeOut);
             } else {
               const scaled = intensity * 3.2;
               const band = Math.floor(scaled);
               const frac = scaled - band;
               const pick = band + (frac > bayer ? 1 : 0);
               if (pick > 0) {
-                const col = pick === 1 ? c0 : (pick === 2 ? c1 : c2);
+                const col = light
+                  ? (pick === 1 ? c2 : (pick === 2 ? c1 : c0))
+                  : (pick === 1 ? c0 : (pick === 2 ? c1 : c2));
                 data[idx] = col[0]; data[idx + 1] = col[1]; data[idx + 2] = col[2];
-                data[idx + 3] = Math.round((light ? 175 : 225) * Math.min(1, 0.45 + intensity));
+                data[idx + 3] = Math.round((light ? 190 : 225) * Math.min(1, 0.45 + intensity));
               }
             }
           }
@@ -985,8 +1008,11 @@ export function buildInjectorBootstrap() {
         if (!rect.width || !rect.height) return;
         const rx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         const ry = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-        const degY = (rx * 4.2).toFixed(2);
-        const degX = (-ry * 3.4).toFixed(2);
+        const compactScreen = window.innerWidth < 760 || window.innerHeight < 600;
+        const maxY = compactScreen ? 2.4 : 4.2;
+        const maxX = compactScreen ? 2.0 : 3.4;
+        const degY = (rx * maxY).toFixed(2);
+        const degX = (-ry * maxX).toFixed(2);
         popEl.style.transform = \`perspective(820px) rotateX(\${degX}deg) rotateY(\${degY}deg)\`;
         if (state.lastPtrX != null) {
           const dx = e.clientX - state.lastPtrX;
@@ -1154,11 +1180,35 @@ export function buildInjectorBootstrap() {
           .eff { font-size: 12px; font-weight: 600; flex: none; }
           .chev { width: 12px; height: 12px; opacity: 0.6; flex: none; transition: transform 150ms ease; }
           .m-btn.open .chev { transform: rotate(180deg); }
+          .upd-badge {
+            width: 15px; height: 15px; border-radius: 50%; flex: none;
+            display: inline-flex; align-items: center; justify-content: center;
+            background: rgba(16, 185, 129, 0.22); color: #34d399;
+            border: 1px solid rgba(52, 211, 153, 0.58);
+            box-shadow: 0 0 8px rgba(52, 211, 153, 0.42);
+            animation: wbUpdPulse 2.4s ease-in-out infinite;
+          }
+          :host([data-theme="light"]) .upd-badge {
+            background: rgba(16, 185, 129, 0.16); color: #059669;
+            border-color: rgba(5, 150, 105, 0.48);
+          }
+          .upd-badge svg { width: 9px; height: 9px; display: block; }
+          @keyframes wbUpdPulse {
+            0%, 100% { box-shadow: 0 0 5px rgba(52, 211, 153, 0.32); transform: scale(1); }
+            50% { box-shadow: 0 0 11px rgba(52, 211, 153, 0.68); transform: scale(1.06); }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            .upd-badge { animation: none !important; }
+            .chev { transition: none !important; }
+          }
         </style>
         <button type="button" class="m-btn" id="wb-model-btn" title="切换模型与思考强度（Shift+点击打开原生菜单）">
           <span class="dot" id="mb-dot"></span>
           <span class="name" id="mb-name">模型</span>
           <span class="eff" id="mb-eff"></span>
+          <span class="upd-badge" id="mb-upd" style="display:none" title="wb-capsule 有新版本，点开菜单底栏一键更新">
+            <svg viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9.5V2.5M3 5.2L6 2.2L9 5.2"/></svg>
+          </span>
           <svg class="chev" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M3 4.5L6 7.5L9 4.5"/></svg>
         </button>
       \`;
@@ -1362,6 +1412,16 @@ export function buildInjectorBootstrap() {
       const dotEl = modelBtnShadow.getElementById('mb-dot');
       const nameEl = modelBtnShadow.getElementById('mb-name');
       const effEl = modelBtnShadow.getElementById('mb-eff');
+      const updBadge = modelBtnShadow.getElementById('mb-upd');
+      if (updBadge) {
+        const um = state.updateMeta || {};
+        if (um.hasUpdate && um.latestVersion) {
+          updBadge.style.display = 'inline-flex';
+          updBadge.title = \`wb-capsule 有新版本 v\${um.latestVersion}，点开菜单底栏一键更新\`;
+        } else {
+          updBadge.style.display = 'none';
+        }
+      }
 
       const disabledTip = ctx.provider.disabledTooltip;
       btn.classList.toggle('disabled', Boolean(disabledTip));
@@ -1986,6 +2046,15 @@ export function buildInjectorBootstrap() {
 
     const observer = new MutationObserver(() => { ensureMounted(); });
     observer.observe(document.body, { childList: true, subtree: true });
+    const themeObserver = new MutationObserver(() => {
+      syncThemeAttr();
+      if (ctxPop.classList.contains('open') || modelPop.classList.contains('open')) paintDitherOnce();
+    });
+    themeObserver.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-cr-theme', 'style'] });
+    const crThemeRoot = document.querySelector('.cr-theme');
+    if (crThemeRoot && crThemeRoot !== document.documentElement) {
+      themeObserver.observe(crThemeRoot, { attributes: true, attributeFilter: ['class', 'data-theme', 'data-cr-theme', 'style'] });
+    }
 
     window.__wbCapsuleUpdate = (telemetry) => {
       state.telemetry = telemetry;
@@ -1998,12 +2067,14 @@ export function buildInjectorBootstrap() {
     window.__wbCapsuleUpdateMeta = (meta) => {
       if (!meta || typeof meta !== 'object') return;
       state.updateMeta = { ...state.updateMeta, ...meta };
+      renderModelCapsuleButton();
       if (modelPop.classList.contains('open')) renderModelPopover(false);
     };
 
     window.__wbCapsuleCleanup = () => {
       stopDitherLoop();
       observer.disconnect();
+      themeObserver.disconnect();
       document.removeEventListener('click', onDocClick, true);
       document.removeEventListener('keydown', onKeyDown, true);
       portalHost?.remove();

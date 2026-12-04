@@ -1,13 +1,15 @@
-import { existsSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readSessionTelemetry } from './telemetry.mjs';
 import { buildInjectorBootstrap, UI_VERSION } from './ui_script.mjs';
-import { applyUpdate, checkForUpdate, cleanVersion, restartDaemonIfWindows } from './updater.mjs';
+import { applyUpdate, checkForUpdate, cleanVersion, compareSemver, restartDaemonIfWindows } from './updater.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const POLL_MS = 1200;
+const UPDATE_CHECK_INTERVAL_MS = 3 * 24 * 3600 * 1000; // 3 days
+const UPDATE_STATE_FILE = join(__dir, 'update-state.json');
 
 function candidatePortFiles() {
   const home = homedir();
@@ -142,14 +144,48 @@ let lastPushedSig = '';
 let lastStatusLog = '';
 let lastPushedUpdateSig = '';
 let updateBusy = false;
-let updateState = {
-  status: 'idle',
-  currentVersion: cleanVersion(UI_VERSION),
-  latestVersion: null,
-  hasUpdate: false,
-  message: '',
-  checkedAt: 0,
-};
+function loadPersistedUpdateState() {
+  const cur = cleanVersion(UI_VERSION);
+  const base = {
+    status: 'idle',
+    currentVersion: cur,
+    latestVersion: null,
+    hasUpdate: false,
+    releaseUrl: null,
+    message: '',
+    checkedAt: 0,
+  };
+  try {
+    if (!existsSync(UPDATE_STATE_FILE)) return base;
+    const saved = JSON.parse(readFileSync(UPDATE_STATE_FILE, 'utf8'));
+    if (!saved || typeof saved !== 'object') return base;
+    const latest = saved.latestVersion ? cleanVersion(saved.latestVersion) : null;
+    const hasUpdate = Boolean(latest && compareSemver(latest, cur) > 0);
+    return {
+      ...base,
+      status: hasUpdate ? 'available' : 'idle',
+      latestVersion: latest,
+      hasUpdate,
+      releaseUrl: saved.releaseUrl || null,
+      message: hasUpdate ? `发现新版本 v${latest}` : '',
+      checkedAt: Number(saved.checkedAt) || 0,
+    };
+  } catch {
+    return base;
+  }
+}
+
+function savePersistedUpdateState(st) {
+  try {
+    writeFileSync(UPDATE_STATE_FILE, JSON.stringify({
+      checkedAt: st.checkedAt || Date.now(),
+      latestVersion: st.latestVersion || null,
+      releaseUrl: st.releaseUrl || null,
+    }, null, 2), 'utf8');
+  } catch {}
+}
+
+let updateState = loadPersistedUpdateState();
 
 async function pushUpdateStateToPage(force = false) {
   if (!activeClient || activeClient.closed) return;
@@ -180,6 +216,7 @@ async function runCheckUpdate(silent = false) {
       checkedAt: res.checkedAt,
     };
     if (res.hasUpdate) log(`update available: v${res.currentVersion} -> v${res.latestVersion}`);
+    savePersistedUpdateState(updateState);
   } catch (e) {
     if (!silent) {
       updateState = {
@@ -217,6 +254,7 @@ async function runApplyUpdate() {
         message: `已更新至 v${res.latestVersion}，热加载中...`,
       };
       await pushUpdateStateToPage(true);
+      savePersistedUpdateState({ ...updateState, checkedAt: Date.now() });
       log(`updated to v${res.latestVersion}, restarting daemon for hot reload`);
       restartDaemonIfWindows(__dir);
       setTimeout(() => {
@@ -396,9 +434,16 @@ const snapshotFiles = () => watchedFiles.map((f) => {
 }).join('|');
 const initialSnap = snapshotFiles();
 
+function maybeAutoCheckUpdate() {
+  const last = Number(updateState.checkedAt) || 0;
+  if (Date.now() - last >= UPDATE_CHECK_INTERVAL_MS) {
+    runCheckUpdate(true);
+  }
+}
+
 log(`daemon started (${process.platform}, node ${process.version})`);
-setTimeout(() => { runCheckUpdate(true); }, 8000);
-setInterval(() => { runCheckUpdate(true); }, 6 * 3600 * 1000);
+setTimeout(() => { maybeAutoCheckUpdate(); }, 8000);
+setInterval(() => { maybeAutoCheckUpdate(); }, 3600 * 1000);
 let busy = false;
 async function loop() {
   if (!updateBusy && snapshotFiles() !== initialSnap) {
