@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.4';
+export const UI_VERSION = 'wb-capsule-1.6.5';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -22,6 +22,7 @@ export function buildInjectorBootstrap() {
       { id: 'dither-ocean', label: '点阵海浪', icon: '≋' },
       { id: 'dither-lines', label: '声波点阵', icon: '〰' },
       { id: 'nebula', label: '星云流光', icon: '✦' },
+      { id: 'static', label: '极简静态', icon: '◌' },
     ];
     const SLIDER_THEMES = [
       { id: 'auto', label: '跟随模型' },
@@ -65,6 +66,7 @@ export function buildInjectorBootstrap() {
       lastEffortByModel: {},
       pendingWin: null,
       ditherRaf: 0,
+      ditherTimer: 0,
       ditherLastFrame: 0,
       ditherPhase: 0,
       ditherEnergy: 0.85,
@@ -710,13 +712,19 @@ export function buildInjectorBootstrap() {
           outline: 1.5px solid color-mix(in srgb, var(--wb-accent, #38bdf8) 72%, #ffffff);
           outline-offset: 1px;
         }
-        @media (prefers-reduced-motion: reduce) {
-          .pop { animation: none !important; transition: none !important; transform: none !important; }
-          .m-slider-streaks i { animation: none !important; opacity: 0.42 !important; }
-          .m-win-thumb, .m-slider-fill, .m-slider-thumb, .m-item, .m-fx-chip,
-          .m-win-btn, .m-think-pill, .m-foot-link, .m-switch, .m-switch::after {
-            transition: none !important;
-          }
+        :host([data-motion="static"]) .pop { animation: none !important; transition: none !important; transform: none !important; }
+        :host([data-motion="static"]) .m-slider-streaks i { animation: none !important; opacity: 0.42 !important; }
+        :host([data-motion="static"]) .m-win-thumb,
+        :host([data-motion="static"]) .m-slider-fill,
+        :host([data-motion="static"]) .m-slider-thumb,
+        :host([data-motion="static"]) .m-item,
+        :host([data-motion="static"]) .m-fx-chip,
+        :host([data-motion="static"]) .m-win-btn,
+        :host([data-motion="static"]) .m-think-pill,
+        :host([data-motion="static"]) .m-foot-link,
+        :host([data-motion="static"]) .m-switch,
+        :host([data-motion="static"]) .m-switch::after {
+          transition: none !important;
         }
       </style>
       <div class="pop ctx-pop" id="wb-ctx-pop"><div class="pop-body" id="wb-ctx-body"></div></div>
@@ -728,8 +736,8 @@ export function buildInjectorBootstrap() {
     const modelPop = portalShadow.getElementById('wb-model-pop');
     const modelBody = portalShadow.getElementById('wb-model-body');
 
-    // Ordered Bayer 4x4 Dither Waves renderer (ocean swells + audio lines variants)
-    const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // Ordered Bayer 4x4 Dither Waves renderer (explicit in-panel static mode so Windows remote/perf settings never freeze chosen effects)
+    const isStaticMode = () => state.effectStyle === 'static';
 
     function drawDitherCanvas(canvas, variant, phase, palette, energy, isLight, softFade = false, surge = 0, tiltX = 0) {
       if (!canvas) return;
@@ -819,6 +827,10 @@ export function buildInjectorBootstrap() {
         cancelAnimationFrame(state.ditherRaf);
         state.ditherRaf = 0;
       }
+      if (state.ditherTimer) {
+        clearInterval(state.ditherTimer);
+        state.ditherTimer = 0;
+      }
     }
 
     function syncCanvasGrid(canvas, cellPx = 2.5) {
@@ -855,9 +867,9 @@ export function buildInjectorBootstrap() {
     function ensureDitherLoop() {
       const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
       const anyOpen = modelPop.classList.contains('open') || ctxPop.classList.contains('open');
-      if (!isDither || !anyOpen) {
+      if (!isDither || !anyOpen || isStaticMode()) {
         stopDitherLoop();
-        if (!isDither) {
+        if (!isDither || isStaticMode()) {
           ctxPop.style.transform = '';
           modelPop.style.transform = '';
         }
@@ -865,45 +877,54 @@ export function buildInjectorBootstrap() {
       }
       // Paint immediately so frame 0 is never blank
       paintDitherOnce();
-      const tickFrame = (now) => {
+      const stepFrame = (now) => {
         const stillOpen = modelPop.classList.contains('open') || ctxPop.classList.contains('open');
         const stillDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-        if (!stillOpen || !stillDither) {
-          state.ditherRaf = 0;
-          return;
+        if (!stillOpen || !stillDither || isStaticMode()) {
+          stopDitherLoop();
+          return false;
         }
         if (!state.ditherLastFrame || now - state.ditherLastFrame >= 33) {
           const dt = state.ditherLastFrame ? Math.min(0.08, (now - state.ditherLastFrame) / 1000) : 0.033;
           state.ditherLastFrame = now;
-          if (!reduceMotion()) {
-            state.ditherPhase += dt * (0.52 + state.ditherEnergy * 0.34 + state.ditherSurge * 0.65);
-            state.ditherSurge *= Math.pow(0.14, dt);
-            if (state.ditherSurge < 0.005) state.ditherSurge = 0;
-            state.ditherTiltX *= Math.pow(0.18, dt);
-            if (Math.abs(state.ditherTiltX) < 0.005) state.ditherTiltX = 0;
-          }
+          state.ditherPhase += dt * (0.52 + state.ditherEnergy * 0.34 + state.ditherSurge * 0.65);
+          state.ditherSurge *= Math.pow(0.14, dt);
+          if (state.ditherSurge < 0.005) state.ditherSurge = 0;
+          state.ditherTiltX *= Math.pow(0.18, dt);
+          if (Math.abs(state.ditherTiltX) < 0.005) state.ditherTiltX = 0;
           paintDitherOnce();
         }
-        if (!reduceMotion()) {
+        return true;
+      };
+      const tickFrame = (now) => {
+        if (stepFrame(now)) {
           state.ditherRaf = requestAnimationFrame(tickFrame);
-        } else {
-          state.ditherRaf = 0;
         }
       };
-      if (!state.ditherRaf && !reduceMotion()) {
-        state.ditherLastFrame = 0;
+      if (!state.ditherRaf) {
+        state.ditherLastFrame = performance.now();
         state.ditherRaf = requestAnimationFrame(tickFrame);
+      }
+      // Watchdog fallback for Windows remote desktop / throttled rAF environments (stops immediately on close)
+      if (!state.ditherTimer) {
+        state.ditherTimer = setInterval(() => {
+          const now = performance.now();
+          if (!state.ditherLastFrame || now - state.ditherLastFrame >= 120) {
+            stepFrame(now);
+          }
+        }, 42);
       }
     }
 
     function triggerDitherSweep(popEl, palette, direction = 'lr') {
       const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-      if (!isDither || reduceMotion() || !popEl || !popEl.classList.contains('open')) return;
+      if (!isDither || isStaticMode() || !popEl || !popEl.classList.contains('open')) return;
       const rect = popEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
       const prev = state.sweepMap.get(popEl);
       if (prev?.raf) cancelAnimationFrame(prev.raf);
+      if (prev?.timer) clearInterval(prev.timer);
 
       let canvas = popEl.querySelector(':scope > .wb-sweep-canvas');
       if (!canvas) {
@@ -985,22 +1006,35 @@ export function buildInjectorBootstrap() {
 
         if (t < 1) {
           const raf = requestAnimationFrame(drawSweep);
-          state.sweepMap.set(popEl, { raf });
+          const entry = state.sweepMap.get(popEl) || {};
+          entry.raf = raf;
+          entry.lastTick = now;
+          state.sweepMap.set(popEl, entry);
         } else {
+          const entry = state.sweepMap.get(popEl);
+          if (entry?.timer) clearInterval(entry.timer);
           ctx2d.clearRect(0, 0, cw, ch);
           canvas.remove();
           state.sweepMap.delete(popEl);
         }
       };
 
+      const timer = setInterval(() => {
+        const entry = state.sweepMap.get(popEl);
+        if (!entry) { clearInterval(timer); return; }
+        const now = performance.now();
+        if (!entry.lastTick || now - entry.lastTick >= 90) {
+          drawSweep(now);
+        }
+      }, 36);
       const raf = requestAnimationFrame(drawSweep);
-      state.sweepMap.set(popEl, { raf });
+      state.sweepMap.set(popEl, { raf, timer, lastTick: startTime });
     }
 
     function attachCardTilt(popEl) {
       popEl.addEventListener('pointermove', (e) => {
         const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-        if (!isDither || reduceMotion() || !popEl.classList.contains('open')) {
+        if (!isDither || isStaticMode() || !popEl.classList.contains('open')) {
           popEl.style.transform = '';
           return;
         }
@@ -1086,6 +1120,7 @@ export function buildInjectorBootstrap() {
     function syncThemeAttr() {
       const mode = isLightTheme() ? 'light' : 'dark';
       const skin = CARD_SKINS.some(s => s.id === state.cardSkin) ? state.cardSkin : 'obsidian';
+      const motion = isStaticMode() ? 'static' : 'active';
       const ctx = getModelContext();
       const { opt } = resolveActiveSelection(ctx.provider, ctx.draftModel);
       const accent = activeSliderPalette(opt).dot;
@@ -1093,6 +1128,7 @@ export function buildInjectorBootstrap() {
         if (!host) continue;
         host.setAttribute('data-theme', mode);
         host.setAttribute('data-skin', skin);
+        host.setAttribute('data-motion', motion);
         host.style.setProperty('--wb-accent', accent);
       }
     }
@@ -1197,10 +1233,8 @@ export function buildInjectorBootstrap() {
             0%, 100% { box-shadow: 0 0 5px rgba(52, 211, 153, 0.32); transform: scale(1); }
             50% { box-shadow: 0 0 11px rgba(52, 211, 153, 0.68); transform: scale(1.06); }
           }
-          @media (prefers-reduced-motion: reduce) {
-            .upd-badge { animation: none !important; }
-            .chev { transition: none !important; }
-          }
+          :host([data-motion="static"]) .upd-badge { animation: none !important; }
+          :host([data-motion="static"]) .chev { transition: none !important; }
         </style>
         <button type="button" class="m-btn" id="wb-model-btn" title="切换模型与思考强度（Shift+点击打开原生菜单）">
           <span class="dot" id="mb-dot"></span>
@@ -1749,7 +1783,7 @@ export function buildInjectorBootstrap() {
         if (!targetWidth) return;
         const prev = state.winThumbPos;
         const sameModel = prev && prev.modelId === activeOpt?.id && prev.left != null && prev.width != null;
-        const allowAnim = animate && !reduceMotion();
+        const allowAnim = animate && !isStaticMode();
         if (allowAnim && sameModel && (Math.abs(prev.left - targetLeft) > 0.5 || Math.abs(prev.width - targetWidth) > 0.5)) {
           thumbEl.style.transition = 'none';
           thumbEl.style.opacity = '1';
@@ -1903,6 +1937,7 @@ export function buildInjectorBootstrap() {
         const nextE = EFFECT_STYLES[(curE + 1) % EFFECT_STYLES.length];
         state.effectStyle = nextE.id;
         localStorage.setItem(EFFECT_STORAGE_KEY, nextE.id);
+        syncThemeAttr();
         renderModelPopover(false);
         triggerDitherSweep(modelPop, state.ditherPalette, 'lr');
         if (ctxPop.classList.contains('open')) {
