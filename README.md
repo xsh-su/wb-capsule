@@ -1,4 +1,4 @@
-# wb-capsule (v1.5.4)
+# wb-capsule (v1.6.0)
 
 WorkBuddy 专属的 **实时上下文与缓存仪表盘 + 增强模型选择菜单 + 可切皮肤与 `@_crisjav` 同款 Dither Waves 点阵波纹扫屏转场 & 3D 微倾动效**（支持 **macOS** 与 **Windows** 双平台，零第三方依赖，不修改 WorkBuddy 安装包本体）。
 
@@ -38,6 +38,18 @@ WorkBuddy 专属的 **实时上下文与缓存仪表盘 + 增强模型选择菜�
 1. 下载本仓库（或从 [Releases](../../releases) 下载最新 zip 并解压），直接双击 **`install-win.bat`**。
 2. 彻底退出 WorkBuddy（包括右下角托盘图标右键退出），双击桌面上新生成的 **`WorkBuddy-CDP`** 快捷方式打开即可生效。
    - 如需固定到任务栏，右键桌面 `WorkBuddy-CDP` 快捷方式 →「固定到任务栏」。
+
+---
+
+## 一键更新（无需重启 WorkBuddy）
+
+支持两种一键更新方式（Mac 与 Windows 双平台通用，自动拉取 GitHub 最新版、做语法校验并在失败时自动回滚）：
+
+1. **WorkBuddy 界面内一键更新（推荐）**
+   - 后台守护会自动检查新版；发现更新时，模型菜单底栏会亮起绿点提示 **`● 更新 vX.Y.Z`**，点击即可自动下载并热加载最新版（平时也可以随时点击底栏 **`更新`** 手动检查）。
+2. **双平台一键更新脚本**
+   - **macOS**：终端运行 `sh ~/.workbuddy-capsule/update-mac.sh`（或仓库内 `sh update-mac.sh`）
+   - **Windows**：直接双击 `%USERPROFILE%\.workbuddy-capsule\update-win.bat`（或解压包内 `update-win.bat`）
 
 ---
 

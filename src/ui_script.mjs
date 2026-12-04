@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.5.4';
+export const UI_VERSION = 'wb-capsule-1.6.0';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -74,6 +74,13 @@ export function buildInjectorBootstrap() {
       sweepMap: new WeakMap(),
       winThumbPos: { modelId: null, left: null, width: null },
       winSyncTimer: null,
+      updateMeta: {
+        status: 'idle',
+        currentVersion: VERSION.replace(/^wb-capsule-/, ''),
+        latestVersion: null,
+        hasUpdate: false,
+        message: '',
+      },
       ditherPalette: [[66,14,40],[157,23,77],[244,63,116],[255,196,216]],
     };
 
@@ -687,6 +694,14 @@ export function buildInjectorBootstrap() {
           transition: background 120ms ease, color 120ms ease;
         }
         .m-foot-link:hover { background: var(--wb-bg-hover); color: var(--wb-ink-1); }
+        .m-foot-link:disabled { opacity: 0.55; cursor: default; }
+        .m-foot-link.has-update { color: #34d399; font-weight: 600; }
+        .m-foot-link.is-err { color: #fb7185; }
+        .m-upd-dot {
+          display: inline-block; width: 6px; height: 6px; border-radius: 50%;
+          background: #34d399; margin-right: 4px; vertical-align: middle;
+          box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
+        }
         .m-fx-chip:focus-visible, .m-win-btn:focus-visible, .m-foot-link:focus-visible, .m-think-pill:focus-visible, .m-item:focus-visible {
           outline: 1.5px solid color-mix(in srgb, var(--wb-accent, #38bdf8) 72%, #ffffff);
           outline-offset: 1px;
@@ -1546,6 +1561,37 @@ export function buildInjectorBootstrap() {
       const customBtnHtml = provider.footerAction?.label
         ? \`<button type="button" class="m-foot-link" id="m-footer-action">\${escapeHtml(provider.footerAction.label)}</button>\`
         : '';
+      const um = state.updateMeta || {};
+      const curVerStr = um.currentVersion || VERSION.replace(/^wb-capsule-/, '');
+      let updBtnLabel = '更新';
+      let updBtnClass = 'm-foot-link';
+      let updBtnDisabled = false;
+      let updBtnTitle = \`当前 v\${curVerStr} · 点击检查更新\`;
+      if (um.status === 'checking') {
+        updBtnLabel = '检查中...';
+        updBtnDisabled = true;
+        updBtnTitle = '正在检查 GitHub 最新版本';
+      } else if (um.status === 'updating') {
+        updBtnLabel = '更新中...';
+        updBtnDisabled = true;
+        updBtnTitle = um.message || '正在下载并校验更新';
+      } else if (um.status === 'restarting') {
+        updBtnLabel = '热加载中...';
+        updBtnDisabled = true;
+        updBtnTitle = um.message || '更新完成，正在热加载';
+      } else if (um.hasUpdate && um.latestVersion) {
+        updBtnLabel = \`<span class="m-upd-dot"></span>更新 v\${escapeHtml(um.latestVersion)}\`;
+        updBtnClass = 'm-foot-link has-update';
+        updBtnTitle = \`发现新版本 v\${um.latestVersion}（当前 v\${curVerStr}），点击一键热更新\`;
+      } else if (um.status === 'latest') {
+        updBtnLabel = '已最新';
+        updBtnTitle = \`当前 v\${curVerStr} 已是最新版本 · 再次点击重新检查\`;
+      } else if (um.status === 'error') {
+        updBtnLabel = '重试更新';
+        updBtnClass = 'm-foot-link is-err';
+        updBtnTitle = um.message || '检查更新失败，点击重试';
+      }
+      const updateBtnHtml = \`<button type="button" class="\${updBtnClass}" id="m-update-btn" title="\${escapeHtml(updBtnTitle)}"\${updBtnDisabled ? ' disabled' : ''}>\${updBtnLabel}</button>\`;
 
       syncThemeAttr();
 
@@ -1575,6 +1621,7 @@ export function buildInjectorBootstrap() {
           <div class="m-foot-group">
             <button type="button" class="m-foot-link" id="m-toggle-filter">\${filterLabel}</button>
             \${customBtnHtml}
+            \${updateBtnHtml}
           </div>
           <button type="button" class="m-foot-link" id="m-open-native">原生菜单</button>
         </div>
@@ -1824,6 +1871,20 @@ export function buildInjectorBootstrap() {
         provider.footerAction?.onClick?.();
       });
 
+      modelPop.querySelector('#m-update-btn')?.addEventListener('click', (e) => {
+        e.stopPropagation();
+        const m = state.updateMeta || {};
+        if (m.status === 'checking' || m.status === 'updating' || m.status === 'restarting') return;
+        if (m.hasUpdate) {
+          state.updateMeta = { ...m, status: 'updating', message: '正在下载并校验更新...' };
+          window.__wbCapsuleAction = { type: 'apply-update', ts: Date.now() };
+        } else {
+          state.updateMeta = { ...m, status: 'checking', message: '检查更新中...' };
+          window.__wbCapsuleAction = { type: 'check-update', ts: Date.now() };
+        }
+        renderModelPopover(false);
+      });
+
       modelPop.querySelector('#m-open-native')?.addEventListener('click', (e) => {
         e.stopPropagation();
         openNativeModelMenu();
@@ -1927,6 +1988,12 @@ export function buildInjectorBootstrap() {
       renderModelCapsuleButton();
     };
 
+    window.__wbCapsuleUpdateMeta = (meta) => {
+      if (!meta || typeof meta !== 'object') return;
+      state.updateMeta = { ...state.updateMeta, ...meta };
+      if (modelPop.classList.contains('open')) renderModelPopover(false);
+    };
+
     window.__wbCapsuleCleanup = () => {
       stopDitherLoop();
       observer.disconnect();
@@ -1938,6 +2005,8 @@ export function buildInjectorBootstrap() {
       document.querySelectorAll('.cr-model-selector.wb-capsule-enhanced').forEach(el => el.classList.remove('wb-capsule-enhanced'));
       globalStyle?.remove();
       delete window.__wbCapsuleUpdate;
+      delete window.__wbCapsuleUpdateMeta;
+      delete window.__wbCapsuleAction;
       delete window.__wbCapsuleVersion;
     };
 

@@ -64,6 +64,11 @@ mkdir -p "$INSTALL_DIR"
 cp "$SCRIPT_DIR/src/telemetry.mjs" "$INSTALL_DIR/telemetry.mjs"
 cp "$SCRIPT_DIR/src/ui_script.mjs" "$INSTALL_DIR/ui_script.mjs"
 cp "$SCRIPT_DIR/src/daemon.mjs" "$INSTALL_DIR/daemon.mjs"
+cp "$SCRIPT_DIR/src/updater.mjs" "$INSTALL_DIR/updater.mjs"
+if [ -f "$SCRIPT_DIR/update-mac.sh" ]; then
+  cp "$SCRIPT_DIR/update-mac.sh" "$INSTALL_DIR/update-mac.sh"
+  chmod +x "$INSTALL_DIR/update-mac.sh"
+fi
 echo "    已同步核心文件至: $INSTALL_DIR"
 
 # 3. 创建带原版图标的 WorkBuddy-CDP.app 启动器

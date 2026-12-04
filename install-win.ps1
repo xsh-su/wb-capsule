@@ -80,6 +80,13 @@ New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $ScriptDir 'src\telemetry.mjs') (Join-Path $InstallDir 'telemetry.mjs')
 Copy-Item -Force (Join-Path $ScriptDir 'src\ui_script.mjs') (Join-Path $InstallDir 'ui_script.mjs')
 Copy-Item -Force (Join-Path $ScriptDir 'src\daemon.mjs') (Join-Path $InstallDir 'daemon.mjs')
+Copy-Item -Force (Join-Path $ScriptDir 'src\updater.mjs') (Join-Path $InstallDir 'updater.mjs')
+foreach ($updScript in @('update-win.ps1', 'update-win.bat')) {
+    $srcUpd = Join-Path $ScriptDir $updScript
+    if (Test-Path $srcUpd) {
+        Copy-Item -Force $srcUpd (Join-Path $InstallDir $updScript)
+    }
+}
 Write-Host ("    已同步核心文件至: {0}" -f $InstallDir)
 
 # 4. 生成无黑框静默后台启动脚本并加入开机自启

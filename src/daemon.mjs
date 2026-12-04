@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { readSessionTelemetry } from './telemetry.mjs';
-import { buildInjectorBootstrap } from './ui_script.mjs';
+import { buildInjectorBootstrap, UI_VERSION } from './ui_script.mjs';
+import { applyUpdate, checkForUpdate, cleanVersion, restartDaemonIfWindows } from './updater.mjs';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
 const POLL_MS = 1200;
@@ -139,6 +140,111 @@ let activeClient = null;
 let activeTargetId = null;
 let lastPushedSig = '';
 let lastStatusLog = '';
+let lastPushedUpdateSig = '';
+let updateBusy = false;
+let updateState = {
+  status: 'idle',
+  currentVersion: cleanVersion(UI_VERSION),
+  latestVersion: null,
+  hasUpdate: false,
+  message: '',
+  checkedAt: 0,
+};
+
+async function pushUpdateStateToPage(force = false) {
+  if (!activeClient || activeClient.closed) return;
+  const sig = JSON.stringify(updateState);
+  if (!force && sig === lastPushedUpdateSig) return;
+  lastPushedUpdateSig = sig;
+  try {
+    await activeClient.eval(`window.__wbCapsuleUpdateMeta && window.__wbCapsuleUpdateMeta(${sig})`);
+  } catch {}
+}
+
+async function runCheckUpdate(silent = false) {
+  if (updateBusy) return;
+  updateBusy = true;
+  if (!silent) {
+    updateState = { ...updateState, status: 'checking', message: '检查更新中...' };
+    await pushUpdateStateToPage(true);
+  }
+  try {
+    const res = await checkForUpdate(UI_VERSION);
+    updateState = {
+      status: res.hasUpdate ? 'available' : (silent ? 'idle' : 'latest'),
+      currentVersion: res.currentVersion,
+      latestVersion: res.latestVersion,
+      hasUpdate: res.hasUpdate,
+      releaseUrl: res.releaseUrl,
+      message: res.hasUpdate ? `发现新版本 v${res.latestVersion}` : `已是最新 v${res.currentVersion}`,
+      checkedAt: res.checkedAt,
+    };
+    if (res.hasUpdate) log(`update available: v${res.currentVersion} -> v${res.latestVersion}`);
+  } catch (e) {
+    if (!silent) {
+      updateState = {
+        ...updateState,
+        status: 'error',
+        message: `检查失败: ${e.message}`,
+      };
+    }
+  } finally {
+    updateBusy = false;
+    await pushUpdateStateToPage(true);
+  }
+}
+
+async function runApplyUpdate() {
+  if (updateBusy) return;
+  updateBusy = true;
+  updateState = { ...updateState, status: 'updating', message: '正在下载并校验更新...' };
+  await pushUpdateStateToPage(true);
+  try {
+    const res = await applyUpdate(__dir, {
+      force: false,
+      currentVersion: UI_VERSION,
+      onProgress: (_, msg) => {
+        updateState = { ...updateState, status: 'updating', message: msg };
+        pushUpdateStateToPage(true);
+      },
+    });
+    if (res.updated) {
+      updateState = {
+        ...updateState,
+        status: 'restarting',
+        hasUpdate: false,
+        latestVersion: res.latestVersion,
+        message: `已更新至 v${res.latestVersion}，热加载中...`,
+      };
+      await pushUpdateStateToPage(true);
+      log(`updated to v${res.latestVersion}, restarting daemon for hot reload`);
+      restartDaemonIfWindows(__dir);
+      setTimeout(() => {
+        if (activeClient) activeClient.close();
+        process.exit(0);
+      }, 450);
+    } else {
+      updateState = {
+        ...updateState,
+        status: 'latest',
+        hasUpdate: false,
+        latestVersion: res.latestVersion,
+        message: `已是最新 v${res.currentVersion}`,
+      };
+      await pushUpdateStateToPage(true);
+    }
+  } catch (e) {
+    log(`update failed: ${e.message}`);
+    updateState = {
+      ...updateState,
+      status: 'error',
+      message: `更新失败: ${e.message}`,
+    };
+    await pushUpdateStateToPage(true);
+  } finally {
+    updateBusy = false;
+  }
+}
 
 function logOnce(msg) {
   if (msg !== lastStatusLog) {
@@ -202,10 +308,16 @@ const PROBE_PAGE_STATE_EXPR = `(() => {
       }
     }
   }
+  let action = null;
+  if (window.__wbCapsuleAction) {
+    action = window.__wbCapsuleAction;
+    window.__wbCapsuleAction = null;
+  }
   return {
     installed: window.__wbCapsuleVersion || null,
     sessionId,
     maxTokens,
+    action,
   };
 })()`;
 
@@ -252,7 +364,14 @@ async function tick() {
     if (!state || state.installed !== version) {
       await activeClient.eval(script);
       lastPushedSig = '';
+      lastPushedUpdateSig = '';
       log(`injected wb-capsule UI (${version})`);
+    }
+    await pushUpdateStateToPage(false);
+    if (state?.action?.type === 'check-update') {
+      runCheckUpdate(false);
+    } else if (state?.action?.type === 'apply-update') {
+      runApplyUpdate();
     }
     const telemetry = readSessionTelemetry(state?.sessionId || null, state?.maxTokens || 300000);
     const minuteBucket = Math.floor(telemetry.now / 10_000);
@@ -271,16 +390,18 @@ async function tick() {
   }
 }
 
-const watchedFiles = ['daemon.mjs', 'telemetry.mjs', 'ui_script.mjs'].map((f) => join(__dir, f));
+const watchedFiles = ['daemon.mjs', 'telemetry.mjs', 'ui_script.mjs', 'updater.mjs'].map((f) => join(__dir, f));
 const snapshotFiles = () => watchedFiles.map((f) => {
   try { const s = statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
 }).join('|');
 const initialSnap = snapshotFiles();
 
 log(`daemon started (${process.platform}, node ${process.version})`);
+setTimeout(() => { runCheckUpdate(true); }, 8000);
+setInterval(() => { runCheckUpdate(true); }, 6 * 3600 * 1000);
 let busy = false;
 async function loop() {
-  if (snapshotFiles() !== initialSnap) {
+  if (!updateBusy && snapshotFiles() !== initialSnap) {
     log('source files changed, exiting for clean restart');
     if (activeClient) activeClient.close();
     process.exit(0);
