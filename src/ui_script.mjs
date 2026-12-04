@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.4.0';
+export const UI_VERSION = 'wb-capsule-1.5.0';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -68,6 +68,9 @@ export function buildInjectorBootstrap() {
       ditherLastFrame: 0,
       ditherPhase: 0,
       ditherEnergy: 0.85,
+      ditherSurge: 0,
+      ditherTiltX: 0,
+      lastPtrX: null,
       ditherPalette: [[66,14,40],[157,23,77],[244,63,116],[255,196,216]],
     };
 
@@ -393,6 +396,9 @@ export function buildInjectorBootstrap() {
           backdrop-filter: blur(22px) saturate(1.25);
           -webkit-backdrop-filter: blur(22px) saturate(1.25);
           overflow: hidden;
+          transform-style: preserve-3d;
+          transition: transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+          will-change: transform;
         }
         :host([data-skin="terminal"]) .pop::before {
           content: "";
@@ -590,13 +596,41 @@ export function buildInjectorBootstrap() {
           image-rendering: pixelated; pointer-events: none; display: block;
         }
         .ctx-dither-banner {
-          position: relative; height: 22px; margin: -12px -14px 10px;
+          position: relative; height: 56px; margin: -12px -14px 10px;
           border-radius: 12px 12px 0 0; overflow: hidden;
+          background: rgba(7, 8, 13, 0.92);
           border-bottom: 1px solid var(--wb-hairline);
+        }
+        :host([data-theme="light"]) .ctx-dither-banner,
+        :host([data-theme="light"]) .m-dither-banner {
+          background: rgba(235, 240, 248, 0.72);
         }
         .ctx-dither-banner::after {
           content: ""; position: absolute; inset: 0;
-          background: linear-gradient(180deg, transparent 35%, var(--wb-bg) 100%);
+          background: linear-gradient(180deg, transparent 58%, var(--wb-bg) 100%);
+          pointer-events: none;
+        }
+        .dither-badge-row {
+          position: relative; z-index: 2; height: 100%; padding: 7px 12px;
+          display: flex; align-items: flex-start; justify-content: space-between;
+          pointer-events: none;
+        }
+        .dither-tag {
+          font-size: 9.5px; font-weight: 600; letter-spacing: 0.08em; text-transform: uppercase;
+          padding: 2px 6px; border-radius: 999px;
+          background: rgba(0, 0, 0, 0.42); color: rgba(255, 255, 255, 0.88);
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          backdrop-filter: blur(6px);
+        }
+        .m-dither-banner {
+          position: relative; height: 38px; margin: -6px -6px 6px;
+          border-radius: 12px 12px 0 0; overflow: hidden;
+          background: rgba(7, 8, 13, 0.92);
+          border-bottom: 1px solid var(--wb-hairline);
+        }
+        .m-dither-banner::after {
+          content: ""; position: absolute; inset: 0;
+          background: linear-gradient(180deg, transparent 55%, var(--wb-bg) 100%);
           pointer-events: none;
         }
         .m-fx-row {
@@ -611,6 +645,7 @@ export function buildInjectorBootstrap() {
           transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
         }
         .m-fx-chip:hover { background: var(--wb-bg-active); color: var(--wb-ink-1); border-color: var(--wb-border); }
+        .m-fx-chip.is-live { color: var(--wb-ink-1); border-color: color-mix(in srgb, var(--wb-accent, #f43f74) 48%, var(--wb-border)); }
         .m-fx-swatch { width: 7px; height: 7px; border-radius: 50%; flex: none; }
 
         .m-foot-tools {
@@ -637,7 +672,7 @@ export function buildInjectorBootstrap() {
     // Ordered Bayer 4x4 Dither Waves renderer (ocean swells + audio lines variants)
     const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    function drawDitherCanvas(canvas, variant, phase, palette, energy, isLight, softFade = false) {
+    function drawDitherCanvas(canvas, variant, phase, palette, energy, isLight, softFade = false, surge = 0, tiltX = 0) {
       if (!canvas) return;
       const w = canvas.width;
       const h = canvas.height;
@@ -646,7 +681,7 @@ export function buildInjectorBootstrap() {
       const img = ctx2d.createImageData(w, h);
       const data = img.data;
       const c0 = palette[0], c1 = palette[1], c2 = palette[2], c3 = palette[3];
-      const amp = 0.72 + energy * 0.42;
+      const amp = 0.92 + energy * 0.48 + surge * 0.58;
 
       for (let y = 0; y < h; y++) {
         const ny = (y + 0.5) / h;
@@ -654,48 +689,49 @@ export function buildInjectorBootstrap() {
         for (let x = 0; x < w; x++) {
           const nx = (x + 0.5) / w;
           const bayer = (BAYER4[rowOff + (x & 3)] + 0.5) / 16;
+          const tiltSlope = (nx - 0.5) * tiltX * 0.16;
           let level = 0;
           let crest = false;
 
           if (variant === 'dither-lines') {
-            const env = Math.pow(Math.sin(nx * Math.PI), 0.75);
-            const w1 = 0.50 + Math.sin(nx * 10.5 - phase * 1.45) * 0.28 * env * amp;
-            const w2 = 0.50 + Math.sin(nx * 16.0 + phase * 1.95 + 1.4) * 0.20 * env * amp;
-            const w3 = 0.50 + Math.cos(nx * 7.2 - phase * 0.95 + 2.5) * 0.34 * env * amp;
+            const env = Math.pow(Math.sin(nx * Math.PI), 0.7);
+            const w1 = 0.50 + tiltSlope + Math.sin(nx * 10.5 - phase * 1.65) * 0.30 * env * amp;
+            const w2 = 0.50 + tiltSlope * 0.7 + Math.sin(nx * 16.0 + phase * 2.15 + 1.4) * 0.22 * env * amp;
+            const w3 = 0.50 - tiltSlope * 0.5 + Math.cos(nx * 7.2 - phase * 1.15 + 2.5) * 0.34 * env * amp;
             const d1 = Math.abs(ny - w1);
             const d2 = Math.abs(ny - w2);
             const d3 = Math.abs(ny - w3);
             const minD = Math.min(d1, d2, d3);
-            if (minD < 0.055) {
-              crest = d1 < 0.055;
-              level = 0.96;
+            if (minD < 0.062) {
+              crest = d1 < 0.062;
+              level = 0.98;
             } else {
-              level = Math.max(0, 1 - minD * 3.1) * (0.45 + 0.55 * env);
+              level = Math.max(0, 1 - minD * 2.8) * (0.48 + 0.52 * env);
             }
           } else {
-            // Layered ocean swells with horizon perspective & single-cell crest highlights
-            const yFar = 0.28 + (Math.sin(nx * 5.6 - phase * 0.75) * 0.08 + Math.cos(nx * 11.2 + phase * 0.45) * 0.04) * amp;
-            const yMid = 0.52 + (Math.sin(nx * 4.4 - phase * 1.15 + 1.2) * 0.11 + Math.sin(nx * 9.0 - phase * 0.65) * 0.04) * amp;
-            const yNear = 0.74 + (Math.sin(nx * 3.5 - phase * 1.55 + 2.7) * 0.12 + Math.cos(nx * 7.4 + phase * 0.8) * 0.045) * amp;
+            // Layered ocean swells with interactive slosh tilt & bright crest highlights
+            const yFar = 0.24 + tiltSlope * 0.5 + (Math.sin(nx * 5.8 - phase * 0.95) * 0.10 + Math.cos(nx * 11.4 + phase * 0.55) * 0.05) * amp;
+            const yMid = 0.49 + tiltSlope * 0.85 + (Math.sin(nx * 4.5 - phase * 1.35 + 1.2) * 0.13 + Math.sin(nx * 9.2 - phase * 0.8) * 0.05) * amp;
+            const yNear = 0.72 + tiltSlope * 1.15 + (Math.sin(nx * 3.6 - phase * 1.85 + 2.7) * 0.14 + Math.cos(nx * 7.6 + phase * 0.95) * 0.055) * amp;
             const pxStep = 1 / h;
-            if (Math.abs(ny - yNear) < pxStep * 0.68 || Math.abs(ny - yMid) < pxStep * 0.62 || Math.abs(ny - yFar) < pxStep * 0.55) {
+            if (Math.abs(ny - yNear) < pxStep * 0.82 || Math.abs(ny - yMid) < pxStep * 0.72 || Math.abs(ny - yFar) < pxStep * 0.65) {
               crest = true;
               level = 1.0;
             } else if (ny > yNear) {
-              level = 0.80 + (ny - yNear) * 0.35;
+              level = 0.84 + (ny - yNear) * 0.35;
             } else if (ny > yMid) {
-              level = 0.54 + (ny - yMid) * 0.52;
+              level = 0.58 + (ny - yMid) * 0.52;
             } else if (ny > yFar) {
-              level = 0.28 + (ny - yFar) * 0.55;
+              level = 0.32 + (ny - yFar) * 0.55;
             } else {
-              level = Math.max(0, 0.14 * (1 - (yFar - ny) * 3.2));
+              level = Math.max(0, 0.16 * (1 - (yFar - ny) * 3.0));
             }
           }
 
-          if (softFade) level *= 0.78;
+          if (softFade) level *= 0.90;
           const idx = (y * w + x) * 4;
           if (crest) {
-            data[idx] = c3[0]; data[idx + 1] = c3[1]; data[idx + 2] = c3[2]; data[idx + 3] = isLight ? 215 : 245;
+            data[idx] = c3[0]; data[idx + 1] = c3[1]; data[idx + 2] = c3[2]; data[idx + 3] = isLight ? 230 : 255;
           } else {
             const scaled = Math.max(0, Math.min(1, level)) * 3;
             const band = Math.floor(scaled);
@@ -708,7 +744,7 @@ export function buildInjectorBootstrap() {
               data[idx] = col[0];
               data[idx + 1] = col[1];
               data[idx + 2] = col[2];
-              data[idx + 3] = isLight ? (pick === 1 ? 110 : 185) : (pick === 1 ? 165 : 235);
+              data[idx + 3] = isLight ? (pick === 1 ? 130 : 205) : (pick === 1 ? 185 : 245);
             }
           }
         }
@@ -725,13 +761,19 @@ export function buildInjectorBootstrap() {
 
     function paintDitherOnce() {
       const light = isLightTheme();
+      const surge = state.ditherSurge;
+      const tiltX = state.ditherTiltX;
       const sliderCanvas = modelPop.querySelector('#m-dither-canvas');
       if (sliderCanvas && modelPop.classList.contains('open')) {
-        drawDitherCanvas(sliderCanvas, state.effectStyle, state.ditherPhase, state.ditherPalette, state.ditherEnergy, light, false);
+        drawDitherCanvas(sliderCanvas, state.effectStyle, state.ditherPhase, state.ditherPalette, state.ditherEnergy, light, false, surge, tiltX);
+      }
+      const modelTopCanvas = modelPop.querySelector('#m-top-dither-canvas');
+      if (modelTopCanvas && modelPop.classList.contains('open')) {
+        drawDitherCanvas(modelTopCanvas, state.effectStyle, state.ditherPhase * 0.92 + 0.8, state.ditherPalette, 0.88, light, false, surge, tiltX);
       }
       const ctxCanvas = ctxPop.querySelector('#ctx-dither-canvas');
       if (ctxCanvas && ctxPop.classList.contains('open')) {
-        drawDitherCanvas(ctxCanvas, state.effectStyle, state.ditherPhase * 0.85, state.ditherPalette, 0.72, light, true);
+        drawDitherCanvas(ctxCanvas, state.effectStyle, state.ditherPhase * 0.88, state.ditherPalette, 0.88, light, false, surge, tiltX);
       }
     }
 
@@ -740,6 +782,10 @@ export function buildInjectorBootstrap() {
       const anyOpen = modelPop.classList.contains('open') || ctxPop.classList.contains('open');
       if (!isDither || !anyOpen) {
         stopDitherLoop();
+        if (!isDither) {
+          ctxPop.style.transform = '';
+          modelPop.style.transform = '';
+        }
         return;
       }
       // Paint immediately so frame 0 is never blank
@@ -754,7 +800,13 @@ export function buildInjectorBootstrap() {
         if (!state.ditherLastFrame || now - state.ditherLastFrame >= 33) {
           const dt = state.ditherLastFrame ? Math.min(0.08, (now - state.ditherLastFrame) / 1000) : 0.033;
           state.ditherLastFrame = now;
-          if (!reduceMotion()) state.ditherPhase += dt * (1.25 + state.ditherEnergy * 0.9);
+          if (!reduceMotion()) {
+            state.ditherPhase += dt * (1.75 + state.ditherEnergy * 1.15 + state.ditherSurge * 2.2);
+            state.ditherSurge *= Math.pow(0.08, dt);
+            if (state.ditherSurge < 0.005) state.ditherSurge = 0;
+            state.ditherTiltX *= Math.pow(0.12, dt);
+            if (Math.abs(state.ditherTiltX) < 0.005) state.ditherTiltX = 0;
+          }
           paintDitherOnce();
         }
         if (!reduceMotion()) {
@@ -769,12 +821,42 @@ export function buildInjectorBootstrap() {
       }
     }
 
+    function attachCardTilt(popEl) {
+      popEl.addEventListener('pointermove', (e) => {
+        const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
+        if (!isDither || reduceMotion() || !popEl.classList.contains('open')) {
+          popEl.style.transform = '';
+          return;
+        }
+        const rect = popEl.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        const rx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        const ry = ((e.clientY - rect.top) / rect.height) * 2 - 1;
+        const degY = (rx * 4.2).toFixed(2);
+        const degX = (-ry * 3.4).toFixed(2);
+        popEl.style.transform = \`perspective(820px) rotateX(\${degX}deg) rotateY(\${degY}deg)\`;
+        if (state.lastPtrX != null) {
+          const dx = e.clientX - state.lastPtrX;
+          state.ditherSurge = Math.min(1.4, state.ditherSurge + Math.min(0.45, Math.abs(dx) * 0.018));
+          state.ditherTiltX = Math.max(-1, Math.min(1, rx * 0.85 + Math.max(-0.5, Math.min(0.5, dx * 0.04))));
+        }
+        state.lastPtrX = e.clientX;
+      });
+      popEl.addEventListener('pointerleave', () => {
+        popEl.style.transform = '';
+        state.lastPtrX = null;
+      });
+    }
+    attachCardTilt(ctxPop);
+    attachCardTilt(modelPop);
+
     ctxPop.addEventListener('pointerenter', () => {
       clearTimeout(state.closeTimer);
       state.ctxHover = true;
     });
     ctxPop.addEventListener('pointerleave', () => {
       state.ctxHover = false;
+      ctxPop.style.transform = '';
       scheduleCtxClose();
     });
 
@@ -944,6 +1026,7 @@ export function buildInjectorBootstrap() {
     function closeModelPopover() {
       state.modelOpen = false;
       modelPop.classList.remove('open');
+      modelPop.style.transform = '';
       modelBtnShadow?.getElementById('wb-model-btn')?.classList.remove('open');
       ensureDitherLoop();
     }
@@ -1067,8 +1150,9 @@ export function buildInjectorBootstrap() {
       const ctxInfo = getModelContext();
       const { opt: curModelOpt } = resolveActiveSelection(ctxInfo.provider, ctxInfo.draftModel);
       state.ditherPalette = activeSliderPalette(curModelOpt).dither;
+      const fxTagLabel = state.effectStyle === 'dither-lines' ? 'DITHER LINES' : 'DITHER WAVES';
       const ditherBannerHtml = isDither
-        ? '<div class="ctx-dither-banner"><canvas class="m-dither-canvas" id="ctx-dither-canvas" width="96" height="10"></canvas></div>'
+        ? \`<div class="ctx-dither-banner"><canvas class="m-dither-canvas" id="ctx-dither-canvas" width="140" height="28"></canvas><div class="dither-badge-row"><span class="dither-tag">\${fxTagLabel}</span><span class="dither-tag">\${escapeHtml(curModelOpt?.name || 'WorkBuddy')}</span></div></div>\`
         : '';
 
       ctxPop.innerHTML = \`
@@ -1283,7 +1367,12 @@ export function buildInjectorBootstrap() {
 
       syncThemeAttr();
 
+      const modelTopDitherHtml = isDither
+        ? \`<div class="m-dither-banner"><canvas class="m-dither-canvas" id="m-top-dither-canvas" width="140" height="19"></canvas><div class="dither-badge-row"><span class="dither-tag">\${curFxObj.icon} \${curFxObj.label}</span><span class="dither-tag">\${escapeHtml(activeOpt?.name || 'Model')}</span></div></div>\`
+        : '';
+
       modelPop.innerHTML = \`
+        \${modelTopDitherHtml}
         \${maxHtml}
         <div class="m-list" id="m-list">\${listHtml}</div>
         \${descHtml}
@@ -1293,7 +1382,7 @@ export function buildInjectorBootstrap() {
           <button type="button" class="m-fx-chip" id="m-cycle-skin" title="切换卡片皮肤（曜石暗夜 / 毛玻璃 / 赛博霓虹 / 复古终端）">
             <span>\${curSkinObj.icon}</span><span>\${curSkinObj.label}</span>
           </button>
-          <button type="button" class="m-fx-chip" id="m-cycle-effect" title="切换动效风格（点阵海浪 / 声波点阵 / 星云流光）">
+          <button type="button" class="m-fx-chip\${isDither ? ' is-live' : ''}" id="m-cycle-effect" title="切换动效风格（点阵海浪 / 声波点阵 / 星云流光）">
             <span>\${curFxObj.icon}</span><span>\${curFxObj.label}</span>
           </button>
           <button type="button" class="m-fx-chip" id="m-cycle-theme" title="切换配色主题">
@@ -1412,8 +1501,10 @@ export function buildInjectorBootstrap() {
 
         slider.addEventListener('pointermove', (e) => {
           if (!state.dragging) return;
+          state.ditherSurge = Math.min(1.4, state.ditherSurge + 0.16);
           const idx = idxFromClientX(e.clientX);
           if (idx !== state.dragValueIndex) {
+            state.ditherTiltX = idx > (state.dragValueIndex ?? idx) ? 0.9 : -0.9;
             state.dragValueIndex = idx;
             previewIdx(idx);
           }

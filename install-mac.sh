@@ -152,7 +152,13 @@ launchctl bootout "gui/$UID_NUM/$PLIST_LABEL" 2>/dev/null || true
 } > "$PLIST_PATH"
 
 plutil -lint "$PLIST_PATH" >/dev/null
-launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH"
+sleep 0.6
+if ! launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH" 2>/dev/null; then
+  sleep 1
+  launchctl bootout "gui/$UID_NUM/$PLIST_LABEL" 2>/dev/null || true
+  sleep 0.6
+  launchctl bootstrap "gui/$UID_NUM" "$PLIST_PATH"
+fi
 echo "    后台守护已启动并设为开机自启 ($PLIST_LABEL)"
 echo ""
 echo "安装完成！"
