@@ -1,6 +1,6 @@
 {
   "name": "wb-capsule",
-  "version": "1.6.2",
+  "version": "1.6.3",
   "description": "WorkBuddy 实时上下文与缓存仪表盘 + 增强模型选择菜单与流光思考强度滑块（macOS / Windows 双平台通用，无侵入 CDP 注入）",
   "type": "module",
   "main": "src/daemon.mjs",

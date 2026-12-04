@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.2';
+export const UI_VERSION = 'wb-capsule-1.6.3';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -740,7 +740,7 @@ export function buildInjectorBootstrap() {
       const img = ctx2d.createImageData(w, h);
       const data = img.data;
       const c0 = palette[0], c1 = palette[1], c2 = palette[2], c3 = palette[3];
-      const amp = 0.92 + energy * 0.48 + surge * 0.58;
+      const amp = 0.76 + energy * 0.28 + surge * 0.24;
 
       for (let y = 0; y < h; y++) {
         const ny = (y + 0.5) / h;
@@ -748,15 +748,15 @@ export function buildInjectorBootstrap() {
         for (let x = 0; x < w; x++) {
           const nx = (x + 0.5) / w;
           const bayer = (BAYER4[rowOff + (x & 3)] + 0.5) / 16;
-          const tiltSlope = (nx - 0.5) * tiltX * 0.16;
+          const tiltSlope = (nx - 0.5) * tiltX * 0.11;
           let level = 0;
           let crest = false;
 
           if (variant === 'dither-lines') {
-            const env = Math.pow(Math.sin(nx * Math.PI), 0.7);
-            const w1 = 0.50 + tiltSlope + Math.sin(nx * 10.5 - phase * 1.65) * 0.30 * env * amp;
-            const w2 = 0.50 + tiltSlope * 0.7 + Math.sin(nx * 16.0 + phase * 2.15 + 1.4) * 0.22 * env * amp;
-            const w3 = 0.50 - tiltSlope * 0.5 + Math.cos(nx * 7.2 - phase * 1.15 + 2.5) * 0.34 * env * amp;
+            const env = Math.pow(Math.sin(nx * Math.PI), 0.72);
+            const w1 = 0.50 + tiltSlope + Math.sin(nx * 8.5 - phase * 0.72) * 0.26 * env * amp;
+            const w2 = 0.50 + tiltSlope * 0.7 + Math.sin(nx * 12.5 + phase * 0.96 + 1.4) * 0.19 * env * amp;
+            const w3 = 0.50 - tiltSlope * 0.5 + Math.cos(nx * 6.0 - phase * 0.54 + 2.5) * 0.30 * env * amp;
             const d1 = Math.abs(ny - w1);
             const d2 = Math.abs(ny - w2);
             const d3 = Math.abs(ny - w3);
@@ -768,10 +768,10 @@ export function buildInjectorBootstrap() {
               level = Math.max(0, 1 - minD * 2.8) * (0.48 + 0.52 * env);
             }
           } else {
-            // Layered ocean swells with interactive slosh tilt & bright crest highlights
-            const yFar = 0.24 + tiltSlope * 0.5 + (Math.sin(nx * 5.8 - phase * 0.95) * 0.10 + Math.cos(nx * 11.4 + phase * 0.55) * 0.05) * amp;
-            const yMid = 0.49 + tiltSlope * 0.85 + (Math.sin(nx * 4.5 - phase * 1.35 + 1.2) * 0.13 + Math.sin(nx * 9.2 - phase * 0.8) * 0.05) * amp;
-            const yNear = 0.72 + tiltSlope * 1.15 + (Math.sin(nx * 3.6 - phase * 1.85 + 2.7) * 0.14 + Math.cos(nx * 7.6 + phase * 0.95) * 0.055) * amp;
+            // Layered ocean swells with calm, nebula-like gentle rhythm
+            const yFar = 0.25 + tiltSlope * 0.45 + (Math.sin(nx * 5.2 - phase * 0.45) * 0.09 + Math.cos(nx * 9.8 + phase * 0.28) * 0.04) * amp;
+            const yMid = 0.50 + tiltSlope * 0.75 + (Math.sin(nx * 4.2 - phase * 0.68 + 1.2) * 0.11 + Math.sin(nx * 8.2 - phase * 0.38) * 0.04) * amp;
+            const yNear = 0.73 + tiltSlope * 1.0 + (Math.sin(nx * 3.4 - phase * 0.92 + 2.7) * 0.12 + Math.cos(nx * 6.8 + phase * 0.48) * 0.045) * amp;
             const pxStep = 1 / h;
             if (Math.abs(ny - yNear) < pxStep * 0.82 || Math.abs(ny - yMid) < pxStep * 0.72 || Math.abs(ny - yFar) < pxStep * 0.65) {
               crest = true;
@@ -876,10 +876,10 @@ export function buildInjectorBootstrap() {
           const dt = state.ditherLastFrame ? Math.min(0.08, (now - state.ditherLastFrame) / 1000) : 0.033;
           state.ditherLastFrame = now;
           if (!reduceMotion()) {
-            state.ditherPhase += dt * (1.75 + state.ditherEnergy * 1.15 + state.ditherSurge * 2.2);
-            state.ditherSurge *= Math.pow(0.08, dt);
+            state.ditherPhase += dt * (0.52 + state.ditherEnergy * 0.34 + state.ditherSurge * 0.65);
+            state.ditherSurge *= Math.pow(0.14, dt);
             if (state.ditherSurge < 0.005) state.ditherSurge = 0;
-            state.ditherTiltX *= Math.pow(0.12, dt);
+            state.ditherTiltX *= Math.pow(0.18, dt);
             if (Math.abs(state.ditherTiltX) < 0.005) state.ditherTiltX = 0;
           }
           paintDitherOnce();
@@ -922,7 +922,7 @@ export function buildInjectorBootstrap() {
       const pal = palette || state.ditherPalette;
       const c0 = pal[0], c1 = pal[1], c2 = pal[2], c3 = pal[3];
       const light = isLightTheme();
-      const duration = 520;
+      const duration = 680;
       const startTime = performance.now();
 
       const drawSweep = (now) => {
@@ -1016,8 +1016,8 @@ export function buildInjectorBootstrap() {
         popEl.style.transform = \`perspective(820px) rotateX(\${degX}deg) rotateY(\${degY}deg)\`;
         if (state.lastPtrX != null) {
           const dx = e.clientX - state.lastPtrX;
-          state.ditherSurge = Math.min(1.4, state.ditherSurge + Math.min(0.45, Math.abs(dx) * 0.018));
-          state.ditherTiltX = Math.max(-1, Math.min(1, rx * 0.85 + Math.max(-0.5, Math.min(0.5, dx * 0.04))));
+          state.ditherSurge = Math.min(0.65, state.ditherSurge + Math.min(0.18, Math.abs(dx) * 0.008));
+          state.ditherTiltX = Math.max(-0.75, Math.min(0.75, rx * 0.65 + Math.max(-0.3, Math.min(0.3, dx * 0.02))));
         }
         state.lastPtrX = e.clientX;
       });
