@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -10,6 +10,7 @@ const __dir = dirname(fileURLToPath(import.meta.url));
 const POLL_MS = 1200;
 const UPDATE_CHECK_INTERVAL_MS = 3 * 24 * 3600 * 1000; // 3 days
 const UPDATE_STATE_FILE = join(__dir, 'update-state.json');
+const SELF_LOG_FILE = process.platform === 'win32' && !process.stdout.isTTY ? join(__dir, 'daemon.log') : null;
 
 function candidatePortFiles() {
   const home = homedir();
@@ -34,7 +35,12 @@ function candidatePortFiles() {
 
 function log(msg) {
   const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
-  process.stdout.write(`[${ts}] [wb-capsule] ${msg}\n`);
+  const line = `[${ts}] [wb-capsule] ${msg}\n`;
+  if (SELF_LOG_FILE) {
+    try { appendFileSync(SELF_LOG_FILE, line, 'utf8'); } catch {}
+  } else {
+    process.stdout.write(line);
+  }
 }
 
 function readCdpPort() {
@@ -441,9 +447,17 @@ function maybeAutoCheckUpdate() {
   }
 }
 
-log(`daemon started (${process.platform}, node ${process.version})`);
-setTimeout(() => { maybeAutoCheckUpdate(); }, 8000);
-setInterval(() => { maybeAutoCheckUpdate(); }, 3600 * 1000);
+const delayArgIdx = process.argv.indexOf('--delay-ms');
+const startDelayMs = delayArgIdx >= 0 ? Math.max(0, Math.min(10000, Number(process.argv[delayArgIdx + 1]) || 0)) : 0;
+
+function startDaemonLoop() {
+  log(`daemon started (${process.platform}, node ${process.version})`);
+  setTimeout(() => { maybeAutoCheckUpdate(); }, 8000);
+  setInterval(() => { maybeAutoCheckUpdate(); }, 3600 * 1000);
+  loop();
+  setInterval(loop, POLL_MS);
+}
+
 let busy = false;
 async function loop() {
   if (!updateBusy && snapshotFiles() !== initialSnap) {
@@ -457,8 +471,11 @@ async function loop() {
   }
 }
 
-loop();
-setInterval(loop, POLL_MS);
+if (startDelayMs > 0) {
+  setTimeout(startDaemonLoop, startDelayMs);
+} else {
+  startDaemonLoop();
+}
 
 for (const sig of ['SIGINT', 'SIGTERM']) {
   process.on(sig, () => {

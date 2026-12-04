@@ -69,6 +69,10 @@ if [ -f "$SCRIPT_DIR/update-mac.sh" ]; then
   cp "$SCRIPT_DIR/update-mac.sh" "$INSTALL_DIR/update-mac.sh"
   chmod +x "$INSTALL_DIR/update-mac.sh"
 fi
+if [ -f "$SCRIPT_DIR/uninstall-mac.sh" ]; then
+  cp "$SCRIPT_DIR/uninstall-mac.sh" "$INSTALL_DIR/uninstall-mac.sh"
+  chmod +x "$INSTALL_DIR/uninstall-mac.sh"
+fi
 echo "    已同步核心文件至: $INSTALL_DIR"
 
 # 3. 创建带原版图标的 WorkBuddy-CDP.app 启动器

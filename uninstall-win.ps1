@@ -8,9 +8,10 @@ $DesktopDir = [Environment]::GetFolderPath('Desktop')
 Write-Host '==> 正在卸载 wb-capsule (Windows)...' -ForegroundColor Cyan
 
 Get-CimInstance Win32_Process |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like '*workbuddy-capsule*daemon.mjs*' } |
+    Where-Object { $_.Name -ieq 'node.exe' -and $_.CommandLine -and $_.CommandLine -like '*workbuddy-capsule*daemon.mjs*' } |
     ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 
+Unregister-ScheduledTask -TaskName 'wb-capsule-daemon' -Confirm:$false -ErrorAction SilentlyContinue
 Remove-Item -Force (Join-Path $StartupDir 'wb-capsule.lnk')
 Remove-Item -Force (Join-Path $DesktopDir 'WorkBuddy-CDP.lnk')
 if (Test-Path $InstallDir) {

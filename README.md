@@ -1,4 +1,4 @@
-# wb-capsule (v1.6.3)
+# wb-capsule (v1.6.4)
 
 WorkBuddy 专属的 **实时上下文与缓存仪表盘 + 增强模型选择菜单 + 可切皮肤与 `@_crisjav` 同款 Dither Waves 点阵波纹扫屏转场 & 3D 微倾动效**（支持 **macOS** 与 **Windows** 双平台，零第三方依赖，不修改 WorkBuddy 安装包本体）。
 
@@ -56,8 +56,8 @@ WorkBuddy 专属的 **实时上下文与缓存仪表盘 + 增强模型选择菜�
 
 ## 卸载方法
 
-- **macOS**：运行 `sh uninstall-mac.sh`
-- **Windows**：双击 `uninstall-win.bat`
+- **macOS**：运行 `sh ~/.workbuddy-capsule/uninstall-mac.sh`（或仓库内 `sh uninstall-mac.sh`）
+- **Windows**：双击 `%USERPROFILE%\.workbuddy-capsule\uninstall-win.bat`（或解压包内 `uninstall-win.bat`）
 
 卸载仅移除本插件后台守护、启动器快捷方式与 `~/.workbuddy-capsule` 目录，**不会触碰 WorkBuddy 本体与任何对话数据**。
 

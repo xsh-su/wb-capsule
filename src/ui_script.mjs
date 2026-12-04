@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.3';
+export const UI_VERSION = 'wb-capsule-1.6.4';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {

@@ -5,8 +5,27 @@ $ScriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $InstallDir = Join-Path $env:USERPROFILE '.workbuddy-capsule'
 $StartupDir = [Environment]::GetFolderPath('Startup')
 $DesktopDir = [Environment]::GetFolderPath('Desktop')
+$TaskName = 'wb-capsule-daemon'
 
 Write-Host '==> 正在安装 wb-capsule (Windows)...' -ForegroundColor Cyan
+
+# 安全执行外部命令探测（兼容 Windows PowerShell 5.1：避免原生 stderr 触发终止异常）
+function Invoke-SafeProbe {
+    param(
+        [string]$FilePath,
+        [string[]]$ArgumentList
+    )
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = 'Continue'
+    try {
+        $out = & $FilePath @ArgumentList 2>$null
+        return @{ Code = $LASTEXITCODE; Output = ($out -join "`n").Trim() }
+    } catch {
+        return @{ Code = 1; Output = '' }
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
 
 # 1. 查找 Node >= 22.5（优先系统 Node，其次 WorkBuddy 内置便携 Node）
 function Find-NodeBinary {
@@ -35,16 +54,14 @@ function Find-NodeBinary {
     foreach ($bin in $candidates) {
         if (-not $bin -or $seen.ContainsKey($bin) -or -not (Test-Path $bin)) { continue }
         $seen[$bin] = $true
-        try {
-            $verRaw = (& $bin -v 2>$null).Trim()
-            if ($verRaw -match '^v(\d+)\.(\d+)\.') {
-                $maj = [int]$Matches[1]
-                $min = [int]$Matches[2]
-                if ($maj -gt 22 -or ($maj -eq 22 -and $min -ge 5)) {
-                    return @{ Path = $bin; Version = $verRaw }
-                }
+        $probe = Invoke-SafeProbe -FilePath $bin -ArgumentList @('-v')
+        if ($probe.Code -eq 0 -and $probe.Output -match '^v(\d+)\.(\d+)\.') {
+            $maj = [int]$Matches[1]
+            $min = [int]$Matches[2]
+            if ($maj -gt 22 -or ($maj -eq 22 -and $min -ge 5)) {
+                return @{ Path = $bin; Version = $probe.Output }
             }
-        } catch {}
+        }
     }
     return $null
 }
@@ -58,65 +75,74 @@ if (-not $nodeInfo) {
 $NodeBin = $nodeInfo.Path
 Write-Host ("    使用 Node: {0} ({1})" -f $NodeBin, $nodeInfo.Version)
 
-# 检测是否需要 --experimental-sqlite（Node 22.5 ~ 23.3）
-$NodeExtraFlags = ''
-$null = & $NodeBin -e "import('node:sqlite')" 2>$null
-if ($LASTEXITCODE -ne 0) {
-    $null = & $NodeBin --experimental-sqlite -e "import('node:sqlite')" 2>$null
-    if ($LASTEXITCODE -eq 0) {
-        $NodeExtraFlags = '--experimental-sqlite --disable-warning=ExperimentalWarning '
+# 检测是否需要 --experimental-sqlite（Node 22.5 ~ 23.3）；加 --no-warnings 兼容 PowerShell 5.1
+$NodeFlags = New-Object System.Collections.Generic.List[string]
+$sqliteDirect = Invoke-SafeProbe -FilePath $NodeBin -ArgumentList @('--no-warnings', '-e', "import('node:sqlite')")
+if ($sqliteDirect.Code -ne 0) {
+    $sqliteExp = Invoke-SafeProbe -FilePath $NodeBin -ArgumentList @('--no-warnings', '--experimental-sqlite', '-e', "import('node:sqlite')")
+    if ($sqliteExp.Code -eq 0) {
+        $NodeFlags.Add('--experimental-sqlite')
     }
 }
+$NodeFlags.Add('--disable-warning=ExperimentalWarning')
 
-# 2. 停止旧的 wb-capsule 守护进程
+# 2. 停止旧的 wb-capsule 守护进程（精确匹配 node.exe + daemon.mjs，避免误伤调用者）
 Get-CimInstance Win32_Process -ErrorAction SilentlyContinue |
-    Where-Object { $_.CommandLine -and $_.CommandLine -like '*workbuddy-capsule*daemon.mjs*' } |
+    Where-Object { $_.Name -ieq 'node.exe' -and $_.CommandLine -and $_.CommandLine -like '*workbuddy-capsule*daemon.mjs*' } |
     ForEach-Object {
         try { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue } catch {}
     }
 
-# 3. 复制核心文件到 %USERPROFILE%\.workbuddy-capsule
+# 3. 复制核心文件与更新/卸载脚本到 %USERPROFILE%\.workbuddy-capsule
 New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
 Copy-Item -Force (Join-Path $ScriptDir 'src\telemetry.mjs') (Join-Path $InstallDir 'telemetry.mjs')
 Copy-Item -Force (Join-Path $ScriptDir 'src\ui_script.mjs') (Join-Path $InstallDir 'ui_script.mjs')
 Copy-Item -Force (Join-Path $ScriptDir 'src\daemon.mjs') (Join-Path $InstallDir 'daemon.mjs')
 Copy-Item -Force (Join-Path $ScriptDir 'src\updater.mjs') (Join-Path $InstallDir 'updater.mjs')
-foreach ($updScript in @('update-win.ps1', 'update-win.bat')) {
-    $srcUpd = Join-Path $ScriptDir $updScript
-    if (Test-Path $srcUpd) {
-        Copy-Item -Force $srcUpd (Join-Path $InstallDir $updScript)
+foreach ($helper in @('update-win.ps1', 'update-win.bat', 'uninstall-win.ps1', 'uninstall-win.bat')) {
+    $srcHelper = Join-Path $ScriptDir $helper
+    if (Test-Path $srcHelper) {
+        Copy-Item -Force $srcHelper (Join-Path $InstallDir $helper)
     }
+}
+# 清理旧版本遗留的 vbs/cmd 包装文件（不再使用 wscript.exe）
+foreach ($legacy in @('start-hidden.vbs', 'run-daemon.cmd')) {
+    $lp = Join-Path $InstallDir $legacy
+    if (Test-Path $lp) { Remove-Item -Force $lp -ErrorAction SilentlyContinue }
 }
 Write-Host ("    已同步核心文件至: {0}" -f $InstallDir)
 
-# 4. 生成无黑框静默后台启动脚本并加入开机自启
+# 4. 直接以无窗方式拉起 node.exe 后台守护（零 wscript.exe / cmd.exe LOLBin 依赖）
 $DaemonJs = Join-Path $InstallDir 'daemon.mjs'
-$LogFile = Join-Path $InstallDir 'daemon.log'
-$RunnerCmd = Join-Path $InstallDir 'run-daemon.cmd'
-$VbsPath = Join-Path $InstallDir 'start-hidden.vbs'
+$DaemonArgs = @($NodeFlags.ToArray()) + @($DaemonJs)
+$DaemonArgLine = (($NodeFlags.ToArray() + @('"' + $DaemonJs + '"')) -join ' ')
 
-$cmdLines = @(
-    '@echo off',
-    ('"{0}" {1}"{2}" >> "{3}" 2>&1' -f $NodeBin, $NodeExtraFlags, $DaemonJs, $LogFile)
-)
-[System.IO.File]::WriteAllLines($RunnerCmd, $cmdLines, (New-Object System.Text.UTF8Encoding($false)))
+Start-Process -FilePath $NodeBin -ArgumentList $DaemonArgs -WorkingDirectory $InstallDir -WindowStyle Hidden
 
-$vbsContent = 'CreateObject("WScript.Shell").Run Chr(34) & "' + $RunnerCmd + '" & Chr(34), 0, False'
-[System.IO.File]::WriteAllText($VbsPath, $vbsContent, (New-Object System.Text.UTF8Encoding($false)))
-
+# 5. 注册开机自启：优先使用用户级计划任务（完全无黑框），受限时回退启动文件夹快捷方式
 $wsh = New-Object -ComObject WScript.Shell
 $startupLnkPath = Join-Path $StartupDir 'wb-capsule.lnk'
-$startupLnk = $wsh.CreateShortcut($startupLnkPath)
-$startupLnk.TargetPath = 'wscript.exe'
-$startupLnk.Arguments = ('"{0}"' -f $VbsPath)
-$startupLnk.WorkingDirectory = $InstallDir
-$startupLnk.WindowStyle = 7
-$startupLnk.Save()
+$autostartRegistered = $false
+try {
+    $action = New-ScheduledTaskAction -Execute $NodeBin -Argument $DaemonArgLine -WorkingDirectory $InstallDir
+    $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+    $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit (New-TimeSpan -Days 0) -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1)
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger -Settings $settings -Description 'wb-capsule WorkBuddy background daemon' -Force -ErrorAction Stop | Out-Null
+    if (Test-Path $startupLnkPath) { Remove-Item -Force $startupLnkPath -ErrorAction SilentlyContinue }
+    $autostartRegistered = $true
+    Write-Host ("    后台守护已启动并注册开机自启计划任务 ({0})" -f $TaskName)
+} catch {
+    $startupLnk = $wsh.CreateShortcut($startupLnkPath)
+    $startupLnk.TargetPath = $NodeBin
+    $startupLnk.Arguments = $DaemonArgLine
+    $startupLnk.WorkingDirectory = $InstallDir
+    $startupLnk.WindowStyle = 7
+    $startupLnk.Save()
+    $autostartRegistered = $true
+    Write-Host '    后台守护已启动并加入启动文件夹开机自启'
+}
 
-Start-Process -FilePath 'wscript.exe' -ArgumentList ('"{0}"' -f $VbsPath) -WindowStyle Hidden
-Write-Host '    后台守护已启动并加入开机自启'
-
-# 5. 自动探测 WorkBuddy.exe 并在桌面创建 WorkBuddy-CDP 快捷方式
+# 6. 自动探测 WorkBuddy.exe 并在桌面创建 WorkBuddy-CDP 快捷方式
 function Find-WorkBuddyExe {
     $candidates = @(
         (Join-Path $env:LOCALAPPDATA 'Programs\WorkBuddy\WorkBuddy.exe'),
@@ -127,7 +153,6 @@ function Find-WorkBuddyExe {
     foreach ($c in $candidates) {
         if ($c -and (Test-Path $c)) { return $c }
     }
-    # 回退：从桌面或开始菜单已有快捷方式中提取目标路径
     $searchDirs = @(
         $DesktopDir,
         [Environment]::GetFolderPath('CommonDesktopDirectory'),

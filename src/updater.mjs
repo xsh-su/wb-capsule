@@ -156,8 +156,8 @@ export async function applyUpdate(installDir, options = {}) {
 
     // Best-effort sync helper scripts for each OS
     const platformScripts = process.platform === 'win32'
-      ? ['update-win.ps1', 'update-win.bat']
-      : (process.platform === 'darwin' ? ['update-mac.sh'] : []);
+      ? ['update-win.ps1', 'update-win.bat', 'uninstall-win.ps1', 'uninstall-win.bat']
+      : (process.platform === 'darwin' ? ['update-mac.sh', 'uninstall-mac.sh'] : []);
     for (const sf of platformScripts) {
       try {
         const sc = await fetchCoreFileWithFallback(sf, info.tag);
@@ -213,10 +213,16 @@ export async function applyUpdate(installDir, options = {}) {
 
 export function restartDaemonIfWindows(installDir) {
   if (process.platform !== 'win32') return false;
-  const vbsPath = join(installDir, 'start-hidden.vbs');
-  if (!existsSync(vbsPath)) return false;
+  const daemonPath = join(installDir, 'daemon.mjs');
+  if (!existsSync(daemonPath)) return false;
   try {
-    const child = spawn('cmd.exe', ['/c', `timeout /t 2 /nobreak >nul & wscript.exe "${vbsPath}"`], {
+    // Directly spawn signed node.exe hidden (zero wscript.exe / cmd.exe LOLBin usage)
+    const execFlags = (process.execArgv || []).filter((a) => /experimental-sqlite|disable-warning|no-warnings/i.test(a));
+    if (!execFlags.some((a) => /disable-warning|no-warnings/i.test(a))) {
+      execFlags.push('--disable-warning=ExperimentalWarning');
+    }
+    const child = spawn(process.execPath, [...execFlags, daemonPath, '--delay-ms', '1500'], {
+      cwd: installDir,
       detached: true,
       stdio: 'ignore',
       windowsHide: true,
