@@ -1,0 +1,303 @@
+import { existsSync, readFileSync, statSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { readSessionTelemetry } from './telemetry.mjs';
+import { buildInjectorBootstrap } from './ui_script.mjs';
+
+const __dir = dirname(fileURLToPath(import.meta.url));
+const POLL_MS = 1200;
+
+function candidatePortFiles() {
+  const home = homedir();
+  const list = [
+    join(home, '.workbuddy', 'app', 'session', 'DevToolsActivePort'),
+    join(home, '.workbuddy', 'app', 'DevToolsActivePort'),
+    join(home, '.workbuddy', 'DevToolsActivePort'),
+  ];
+  if (process.platform === 'win32') {
+    if (process.env.APPDATA) {
+      list.push(join(process.env.APPDATA, 'WorkBuddy', 'DevToolsActivePort'));
+      list.push(join(process.env.APPDATA, 'WorkBuddy', 'session', 'DevToolsActivePort'));
+    }
+    if (process.env.LOCALAPPDATA) {
+      list.push(join(process.env.LOCALAPPDATA, 'WorkBuddy', 'DevToolsActivePort'));
+    }
+  } else if (process.platform === 'darwin') {
+    list.push(join(home, 'Library', 'Application Support', 'WorkBuddy', 'DevToolsActivePort'));
+  }
+  return list;
+}
+
+function log(msg) {
+  const ts = new Date().toISOString().replace('T', ' ').slice(0, 19);
+  process.stdout.write(`[${ts}] [wb-capsule] ${msg}\n`);
+}
+
+function readCdpPort() {
+  let best = null;
+  for (const file of candidatePortFiles()) {
+    try {
+      if (!existsSync(file)) continue;
+      const st = statSync(file);
+      const line = readFileSync(file, 'utf8').trim().split(/\r?\n/)[0];
+      const port = Number(line);
+      if (Number.isInteger(port) && port > 0 && port <= 65535) {
+        if (!best || st.mtimeMs > best.mtimeMs) {
+          best = { port, file, mtimeMs: st.mtimeMs };
+        }
+      }
+    } catch {
+      // ignore transient read error
+    }
+  }
+  return best?.port ?? null;
+}
+
+class CdpClient {
+  constructor(wsUrl) {
+    this.wsUrl = wsUrl;
+    this.ws = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.closed = false;
+  }
+
+  async connect() {
+    this.ws = new WebSocket(this.wsUrl);
+    await new Promise((resolve, reject) => {
+      const timer = setTimeout(() => { cleanup(); reject(new Error('ws open timeout')); }, 5000);
+      const onOpen = () => { cleanup(); resolve(); };
+      const onErr = (e) => { cleanup(); reject(new Error(e?.message || 'ws error')); };
+      const cleanup = () => {
+        clearTimeout(timer);
+        this.ws?.removeEventListener('open', onOpen);
+        this.ws?.removeEventListener('error', onErr);
+      };
+      this.ws.addEventListener('open', onOpen);
+      this.ws.addEventListener('error', onErr);
+    });
+    this.ws.addEventListener('message', (ev) => {
+      try {
+        const msg = JSON.parse(ev.data);
+        if (msg.id && this.pending.has(msg.id)) {
+          const { resolve, reject } = this.pending.get(msg.id);
+          this.pending.delete(msg.id);
+          if (msg.error) reject(new Error(msg.error.message || 'CDP error'));
+          else resolve(msg.result);
+        }
+      } catch {}
+    });
+    this.ws.addEventListener('close', () => {
+      this.closed = true;
+      for (const { reject } of this.pending.values()) {
+        reject(new Error('ws closed'));
+      }
+      this.pending.clear();
+    });
+  }
+
+  send(method, params = {}) {
+    if (this.closed || !this.ws || this.ws.readyState !== WebSocket.OPEN) {
+      return Promise.reject(new Error('ws not open'));
+    }
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        if (this.pending.has(id)) {
+          this.pending.delete(id);
+          reject(new Error('CDP timeout: ' + method));
+        }
+      }, 6000);
+      this.pending.set(id, {
+        resolve: (v) => { clearTimeout(timer); resolve(v); },
+        reject: (e) => { clearTimeout(timer); reject(e); },
+      });
+      this.ws.send(JSON.stringify({ id, method, params }));
+    });
+  }
+
+  async eval(expression) {
+    const res = await this.send('Runtime.evaluate', {
+      expression,
+      returnByValue: true,
+      awaitPromise: false,
+    });
+    if (res?.exceptionDetails) {
+      throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text || 'eval error');
+    }
+    return res?.result?.value;
+  }
+
+  close() {
+    this.closed = true;
+    try { this.ws?.close(); } catch {}
+  }
+}
+
+let activeClient = null;
+let activeTargetId = null;
+let lastPushedSig = '';
+let lastStatusLog = '';
+
+function logOnce(msg) {
+  if (msg !== lastStatusLog) {
+    lastStatusLog = msg;
+    log(msg);
+  }
+}
+
+async function discoverPageTarget(port) {
+  const res = await fetch(`http://127.0.0.1:${port}/json/list`, { signal: AbortSignal.timeout(2500) });
+  if (!res.ok) return null;
+  const list = await res.json();
+  const pages = list.filter((t) => t.type === 'page' && t.webSocketDebuggerUrl);
+  return (
+    pages.find((t) => /workbuddy/i.test(String(t.url || '')) && /renderer|index\.html/i.test(String(t.url || ''))) ||
+    pages.find((t) => /app\.asar/i.test(String(t.url || '')) && /renderer/i.test(String(t.url || ''))) ||
+    pages.find((t) => /workbuddy/i.test(String(t.title || ''))) ||
+    pages[0] ||
+    null
+  );
+}
+
+const PROBE_PAGE_STATE_EXPR = `(() => {
+  const rootEl = document.getElementById('root') || document.body?.firstElementChild;
+  const rk = rootEl && Object.keys(rootEl).find(k => k.startsWith('__reactContainer$') || k.startsWith('__reactFiber$'));
+  let sessionId = null;
+  if (rk) {
+    const stack = [rootEl[rk]];
+    const seen = new Set();
+    let steps = 0;
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    while (stack.length && steps < 2600) {
+      steps++;
+      const f = stack.pop();
+      if (!f || seen.has(f)) continue;
+      seen.add(f);
+      const name = f.type?.displayName || f.type?.name || '';
+      const p = f.memoizedProps;
+      if (p && typeof p === 'object') {
+        if (['DetailPanel', 'DetailPanelInner', 'DetailPanelContent', 'SidebarNext', 'ShareSelectionProvider', 'BrowserPreviewSurfaceBridgeHost'].includes(name)) {
+          const cand = p.sessionId || p.currentSessionId || p.activeSessionId;
+          if (typeof cand === 'string' && uuidRe.test(cand)) { sessionId = cand; break; }
+        }
+      }
+      if (f.child) stack.push(f.child);
+      if (f.sibling) stack.push(f.sibling);
+    }
+  }
+  let maxTokens = null;
+  const trigger = document.querySelector('.cr-model-selector__trigger');
+  if (trigger) {
+    const fk = Object.keys(trigger).find(k => k.startsWith('__reactFiber$'));
+    let cur = fk ? trigger[fk] : null;
+    for (let i = 0; i < 35 && cur; i++, cur = cur.return) {
+      const prov = cur.memoizedProps?.provider;
+      if (prov?.selectedModel) {
+        const sel = prov.selectedModel;
+        const full = Array.isArray(prov.options) ? prov.options.find(o => o.id === sel.id) : null;
+        maxTokens = full?.selectedContextWindow || sel.maxInputTokens || full?.maxInputTokens || null;
+        break;
+      }
+    }
+  }
+  return {
+    installed: window.__wbCapsuleVersion || null,
+    sessionId,
+    maxTokens,
+  };
+})()`;
+
+async function tick() {
+  const port = readCdpPort();
+  if (!port) {
+    if (activeClient) { activeClient.close(); activeClient = null; activeTargetId = null; }
+    logOnce('waiting for WorkBuddy CDP (--remote-debugging-port=0)');
+    return;
+  }
+
+  let target;
+  try {
+    target = await discoverPageTarget(port);
+  } catch {
+    if (activeClient) { activeClient.close(); activeClient = null; activeTargetId = null; }
+    logOnce(`CDP port ${port} unreachable, waiting...`);
+    return;
+  }
+
+  if (!target) {
+    logOnce('no WorkBuddy page target found yet');
+    return;
+  }
+
+  if (!activeClient || activeClient.closed || activeTargetId !== target.id) {
+    if (activeClient) activeClient.close();
+    const client = new CdpClient(target.webSocketDebuggerUrl);
+    try {
+      await client.connect();
+      activeClient = client;
+      activeTargetId = target.id;
+      lastPushedSig = '';
+      logOnce(`connected to WorkBuddy (${target.title || target.id}) on port ${port}`);
+    } catch (e) {
+      logOnce(`connect failed: ${e.message}`);
+      return;
+    }
+  }
+
+  try {
+    const state = await activeClient.eval(PROBE_PAGE_STATE_EXPR);
+    const { version, script } = buildInjectorBootstrap();
+    if (!state || state.installed !== version) {
+      await activeClient.eval(script);
+      lastPushedSig = '';
+      log(`injected wb-capsule UI (${version})`);
+    }
+    const telemetry = readSessionTelemetry(state?.sessionId || null, state?.maxTokens || 300000);
+    const minuteBucket = Math.floor(telemetry.now / 10_000);
+    const sig = JSON.stringify({ ...telemetry, now: minuteBucket });
+    if (sig !== lastPushedSig) {
+      lastPushedSig = sig;
+      await activeClient.eval(`window.__wbCapsuleUpdate && window.__wbCapsuleUpdate(${JSON.stringify(telemetry)})`);
+    }
+  } catch (e) {
+    logOnce(`sync error: ${e.message}`);
+    if (activeClient) {
+      activeClient.close();
+      activeClient = null;
+      activeTargetId = null;
+    }
+  }
+}
+
+const watchedFiles = ['daemon.mjs', 'telemetry.mjs', 'ui_script.mjs'].map((f) => join(__dir, f));
+const snapshotFiles = () => watchedFiles.map((f) => {
+  try { const s = statSync(f); return `${s.mtimeMs}:${s.size}`; } catch { return ''; }
+}).join('|');
+const initialSnap = snapshotFiles();
+
+log(`daemon started (${process.platform}, node ${process.version})`);
+let busy = false;
+async function loop() {
+  if (snapshotFiles() !== initialSnap) {
+    log('source files changed, exiting for clean restart');
+    if (activeClient) activeClient.close();
+    process.exit(0);
+  }
+  if (!busy) {
+    busy = true;
+    try { await tick(); } finally { busy = false; }
+  }
+}
+
+loop();
+setInterval(loop, POLL_MS);
+
+for (const sig of ['SIGINT', 'SIGTERM']) {
+  process.on(sig, () => {
+    log(`stopping on ${sig}`);
+    if (activeClient) activeClient.close();
+    process.exit(0);
+  });
+}
