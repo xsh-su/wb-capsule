@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.5.3';
+export const UI_VERSION = 'wb-capsule-1.5.4';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -421,6 +421,12 @@ export function buildInjectorBootstrap() {
           pointer-events: none;
         }
         .pop.open { display: block; }
+        .pop-body { display: flex; flex-direction: column; min-height: 0; width: 100%; }
+        .model-pop.open { display: flex; flex-direction: column; }
+        .model-pop .pop-body { flex: 1 1 auto; min-height: 0; }
+        .ctx-pop { max-height: calc(100vh - 20px); overflow-y: auto; }
+        .model-pop { max-height: calc(100vh - 20px); }
+        .m-dither-banner, .m-top-bar, .m-desc-line, .m-win-bar, .m-effort-sec, .m-fx-row, .m-foot-tools { flex: none; }
         @keyframes wbPopIn {
           from { opacity: 0; transform: translateY(5px) scale(0.985); }
           to { opacity: 1; transform: translateY(0) scale(1); }
@@ -472,7 +478,7 @@ export function buildInjectorBootstrap() {
         }
         .m-switch.on::after { transform: translateX(13px); }
         .m-list {
-          max-height: 262px; overflow-y: auto; display: flex; flex-direction: column;
+          flex: 1 1 auto; min-height: 76px; max-height: 262px; overflow-y: auto; display: flex; flex-direction: column;
           gap: 2px; padding-right: 2px; scrollbar-width: thin;
         }
         .m-list::-webkit-scrollbar { width: 4px; }
@@ -681,13 +687,27 @@ export function buildInjectorBootstrap() {
           transition: background 120ms ease, color 120ms ease;
         }
         .m-foot-link:hover { background: var(--wb-bg-hover); color: var(--wb-ink-1); }
+        .m-fx-chip:focus-visible, .m-win-btn:focus-visible, .m-foot-link:focus-visible, .m-think-pill:focus-visible, .m-item:focus-visible {
+          outline: 1.5px solid color-mix(in srgb, var(--wb-accent, #38bdf8) 72%, #ffffff);
+          outline-offset: 1px;
+        }
+        @media (prefers-reduced-motion: reduce) {
+          .pop { animation: none !important; transition: none !important; transform: none !important; }
+          .m-slider-streaks i { animation: none !important; opacity: 0.42 !important; }
+          .m-win-thumb, .m-slider-fill, .m-slider-thumb, .m-item, .m-fx-chip,
+          .m-win-btn, .m-think-pill, .m-foot-link, .m-switch, .m-switch::after {
+            transition: none !important;
+          }
+        }
       </style>
-      <div class="pop ctx-pop" id="wb-ctx-pop"></div>
-      <div class="pop model-pop" id="wb-model-pop"></div>
+      <div class="pop ctx-pop" id="wb-ctx-pop"><div class="pop-body" id="wb-ctx-body"></div></div>
+      <div class="pop model-pop" id="wb-model-pop"><div class="pop-body" id="wb-model-body"></div></div>
     \`;
 
     const ctxPop = portalShadow.getElementById('wb-ctx-pop');
+    const ctxBody = portalShadow.getElementById('wb-ctx-body');
     const modelPop = portalShadow.getElementById('wb-model-pop');
+    const modelBody = portalShadow.getElementById('wb-model-body');
 
     // Ordered Bayer 4x4 Dither Waves renderer (ocean swells + audio lines variants)
     const reduceMotion = () => window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -993,15 +1013,24 @@ export function buildInjectorBootstrap() {
       if (!anchorEl || !anchorEl.isConnected) return;
       const wasOpen = popEl.classList.contains('open');
       const r = anchorEl.getBoundingClientRect();
+      const vw = window.innerWidth;
+      const vh = window.innerHeight;
+      const margin = 10;
+      const gap = 8;
+      const spaceAbove = Math.max(0, r.top - margin - gap);
+      const spaceBelow = Math.max(0, vh - r.bottom - margin - gap);
+      const placeAbove = spaceAbove >= 220 || spaceAbove >= spaceBelow;
+      const maxAvail = Math.min(vh - margin * 2, Math.max(160, placeAbove ? spaceAbove : spaceBelow));
+      popEl.style.maxHeight = Math.round(maxAvail) + 'px';
       popEl.classList.add('open');
       const pw = popEl.offsetWidth || 280;
       const ph = popEl.offsetHeight || 200;
-      const vw = window.innerWidth;
       let left = alignRight ? (r.right - pw) : r.left;
-      if (left + pw > vw - 10) left = vw - pw - 10;
-      if (left < 10) left = 10;
-      let top = r.top - ph - 8;
-      if (top < 10) top = r.bottom + 8;
+      if (left + pw > vw - margin) left = vw - pw - margin;
+      if (left < margin) left = margin;
+      let top = placeAbove ? (r.top - ph - gap) : (r.bottom + gap);
+      if (top < margin) top = margin;
+      if (top + ph > vh - margin) top = Math.max(margin, vh - ph - margin);
       popEl.style.left = Math.round(left) + 'px';
       popEl.style.top = Math.round(top) + 'px';
       ensureDitherLoop();
@@ -1215,7 +1244,7 @@ export function buildInjectorBootstrap() {
         const ctx = getModelContext();
         const { opt, sel } = resolveActiveSelection(ctx.provider, ctx.draftModel);
         const maxStr = fmtWindow(sel?.maxInputTokens || opt?.selectedContextWindow || t?.maxTokens || 300000);
-        ctxPop.innerHTML = \`
+        ctxBody.innerHTML = \`
           <div class="ctx-used-line">
             <div><span class="ctx-used-pct">0%</span><span class="ctx-used-label">已用</span></div>
             <div class="ctx-frac">0 / \${maxStr}</div>
@@ -1275,7 +1304,7 @@ export function buildInjectorBootstrap() {
         ? \`<div class="ctx-dither-banner"><canvas class="m-dither-canvas" id="ctx-dither-canvas" width="140" height="28"></canvas><div class="dither-badge-row"><span class="dither-tag">\${fxTagLabel}</span><span class="dither-tag">\${escapeHtml(curModelOpt?.name || 'WorkBuddy')}</span></div></div>\`
         : '';
 
-      ctxPop.innerHTML = \`
+      ctxBody.innerHTML = \`
         \${ditherBannerHtml}
         <div class="ctx-cache-block">
           <div class="ctx-row">
@@ -1349,10 +1378,18 @@ export function buildInjectorBootstrap() {
     }
 
     function renderModelPopover(scrollToSelected = false) {
+      const prevFocused = portalShadow.activeElement;
+      let restoreFocus = null;
+      if (prevFocused && modelPop.contains(prevFocused)) {
+        if (prevFocused.id) restoreFocus = { type: 'id', val: prevFocused.id };
+        else if (prevFocused.hasAttribute('data-win')) restoreFocus = { type: 'win', val: prevFocused.getAttribute('data-win') };
+        else if (prevFocused.hasAttribute('data-model-id')) restoreFocus = { type: 'model', val: prevFocused.getAttribute('data-model-id') };
+      }
+
       const ctx = getModelContext();
       const { provider } = ctx;
       if (!provider || !Array.isArray(provider.options)) {
-        modelPop.innerHTML = '<div style="padding:10px;font-size:12px;color:var(--wb-ink-2)">未检测到模型选择器</div>';
+        modelBody.innerHTML = '<div style="padding:10px;font-size:12px;color:var(--wb-ink-2)">未检测到模型选择器</div>';
         return;
       }
 
@@ -1516,7 +1553,7 @@ export function buildInjectorBootstrap() {
         ? \`<div class="m-dither-banner"><canvas class="m-dither-canvas" id="m-top-dither-canvas" width="140" height="19"></canvas><div class="dither-badge-row"><span class="dither-tag">\${curFxObj.icon} \${curFxObj.label}</span><span class="dither-tag">\${escapeHtml(activeOpt?.name || 'Model')}</span></div></div>\`
         : '';
 
-      modelPop.innerHTML = \`
+      modelBody.innerHTML = \`
         \${modelTopDitherHtml}
         \${maxHtml}
         <div class="m-list" id="m-list">\${listHtml}</div>
@@ -1598,7 +1635,8 @@ export function buildInjectorBootstrap() {
         if (!targetWidth) return;
         const prev = state.winThumbPos;
         const sameModel = prev && prev.modelId === activeOpt?.id && prev.left != null && prev.width != null;
-        if (animate && sameModel && (Math.abs(prev.left - targetLeft) > 0.5 || Math.abs(prev.width - targetWidth) > 0.5)) {
+        const allowAnim = animate && !reduceMotion();
+        if (allowAnim && sameModel && (Math.abs(prev.left - targetLeft) > 0.5 || Math.abs(prev.width - targetWidth) > 0.5)) {
           thumbEl.style.transition = 'none';
           thumbEl.style.opacity = '1';
           thumbEl.style.width = prev.width + 'px';
@@ -1610,11 +1648,11 @@ export function buildInjectorBootstrap() {
             thumbEl.style.transform = \`translate3d(\${targetLeft}px, 0, 0)\`;
           });
         } else {
-          if (!animate) thumbEl.style.transition = 'none';
+          if (!allowAnim) thumbEl.style.transition = 'none';
           thumbEl.style.opacity = '1';
           thumbEl.style.width = targetWidth + 'px';
           thumbEl.style.transform = \`translate3d(\${targetLeft}px, 0, 0)\`;
-          if (!animate) {
+          if (!allowAnim) {
             void thumbEl.offsetWidth;
             thumbEl.style.transition = '';
           }
@@ -1790,6 +1828,20 @@ export function buildInjectorBootstrap() {
         e.stopPropagation();
         openNativeModelMenu();
       });
+
+      if (restoreFocus && modelPop.classList.contains('open')) {
+        let nextFocusEl = null;
+        if (restoreFocus.type === 'id') {
+          nextFocusEl = modelPop.querySelector('#' + restoreFocus.val);
+        } else if (restoreFocus.type === 'win') {
+          nextFocusEl = modelPop.querySelector(\`.m-win-btn[data-win="\${restoreFocus.val}"]\`);
+        } else if (restoreFocus.type === 'model') {
+          for (const el of modelPop.querySelectorAll('.m-item')) {
+            if (el.getAttribute('data-model-id') === restoreFocus.val) { nextFocusEl = el; break; }
+          }
+        }
+        nextFocusEl?.focus?.({ preventScroll: true });
+      }
 
       ensureDitherLoop();
     }
