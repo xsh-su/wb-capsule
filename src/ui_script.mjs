@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.5.1';
+export const UI_VERSION = 'wb-capsule-1.5.2';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -72,6 +72,8 @@ export function buildInjectorBootstrap() {
       ditherTiltX: 0,
       lastPtrX: null,
       sweepMap: new WeakMap(),
+      winThumbPos: { modelId: null, left: null, width: null },
+      winSyncTimer: null,
       ditherPalette: [[66,14,40],[157,23,77],[244,63,116],[255,196,216]],
     };
 
@@ -502,7 +504,9 @@ export function buildInjectorBootstrap() {
         .m-badge.free { color: #fb7185; border-color: rgba(251, 113, 133, 0.3); background: rgba(251, 113, 133, 0.1); }
         .m-badge.busy { color: #f59e0b; border-color: rgba(245, 158, 11, 0.3); background: rgba(245, 158, 11, 0.1); }
         .m-right-meta { margin-left: auto; display: inline-flex; align-items: center; gap: 5px; flex: none; }
-        .m-credit { font-size: 11px; color: var(--wb-ink-3); font-variant-numeric: tabular-nums; }
+        .m-credit { font-size: 11px; color: var(--wb-ink-3); font-variant-numeric: tabular-nums; display: inline-flex; align-items: center; gap: 4px; }
+        .m-credit-orig { text-decoration: line-through; opacity: 0.55; }
+        .m-credit-promo { color: #34d399; font-weight: 500; }
         .m-edit-btn {
           appearance: none; border: 0; background: transparent; color: var(--wb-ink-3);
           padding: 2px; border-radius: 4px; cursor: pointer; display: inline-flex;
@@ -520,20 +524,30 @@ export function buildInjectorBootstrap() {
           margin: 7px 2px 2px; padding: 4px; border-radius: 999px;
           border: 1px solid var(--wb-border); background: rgba(255, 255, 255, 0.025);
           display: flex; align-items: center; justify-content: space-between; gap: 4px;
+          user-select: none; -webkit-user-select: none;
         }
         .m-win-label { font-size: 11px; color: var(--wb-ink-2); padding-left: 10px; white-space: nowrap; }
-        .m-win-btns { display: inline-flex; align-items: center; gap: 3px; }
+        .m-win-btns { position: relative; display: inline-flex; align-items: center; gap: 3px; }
+        .m-win-thumb {
+          position: absolute; top: 0; bottom: 0; left: 0; width: 0;
+          border-radius: 999px;
+          background: var(--wb-bg-active);
+          border: 1px solid color-mix(in srgb, var(--wb-win-accent, var(--wb-accent, #f43f74)) 58%, var(--wb-border));
+          box-shadow: 0 0 12px color-mix(in srgb, var(--wb-win-accent, var(--wb-accent, #f43f74)) 28%, transparent);
+          pointer-events: none; z-index: 0; opacity: 0;
+          transform: translate3d(0, 0, 0);
+          transition: transform 420ms cubic-bezier(0.22, 1, 0.36, 1), width 420ms cubic-bezier(0.22, 1, 0.36, 1), opacity 160ms ease;
+          will-change: transform, width;
+        }
         .m-win-btn {
+          position: relative; z-index: 1;
           appearance: none; border: 0; background: transparent; color: var(--wb-ink-2);
           font-family: inherit; font-size: 11.5px; font-weight: 500;
           padding: 3px 9px; border-radius: 999px; cursor: pointer; font-variant-numeric: tabular-nums;
-          transition: background 140ms ease, color 140ms ease;
+          transition: color 240ms ease;
         }
-        .m-win-btn:hover { background: var(--wb-bg-hover); color: var(--wb-ink-1); }
-        .m-win-btn.active {
-          background: var(--wb-bg-active); color: var(--wb-ink-1); font-weight: 600;
-          box-shadow: inset 0 0 0 1px var(--wb-border);
-        }
+        .m-win-btn:hover { color: var(--wb-ink-1); }
+        .m-win-btn.active { color: var(--wb-ink-1); font-weight: 600; }
 
         /* Glowing Effort Slider */
         .m-effort-sec { margin-top: 8px; padding: 9px 4px 4px; border-top: 1px solid var(--wb-hairline); }
@@ -1369,8 +1383,32 @@ export function buildInjectorBootstrap() {
         const effStr = eff && EFFORT_LABELS[eff] ? EFFORT_LABELS[eff] : '';
         const effColor = eff === 'off' ? 'var(--wb-ink-3)' : pal.text;
         const badgeHtml = renderBadgeHtml(o);
-        const creditText = o.promotionCredits || o.credits || '';
-        const creditHtml = creditText ? \`<span class="m-credit">\${escapeHtml(creditText)}</span>\` : '';
+        const renderCreditHtml = (opt) => {
+          const pc = opt.promotionCredits;
+          if (pc && typeof pc === 'object') {
+            const disc = typeof pc.discounted === 'string' ? pc.discounted.trim() : '';
+            const orig = typeof pc.original === 'string' ? pc.original.trim() : '';
+            if (disc && orig && disc !== orig && pc.displayMode !== 'replace') {
+              return \`<span class="m-credit"><span class="m-credit-orig">\${escapeHtml(orig)}</span><span class="m-credit-promo">\${escapeHtml(disc)}</span></span>\`;
+            }
+            const picked = disc || orig || (typeof pc.label === 'string' ? pc.label : (typeof pc.text === 'string' ? pc.text : ''));
+            if (picked) {
+              const isFreeVal = /^(x?0+(\.0+)?x?)$/i.test(picked);
+              return \`<span class="m-credit\${isFreeVal ? ' m-credit-promo' : ''}">\${escapeHtml(picked)}</span>\`;
+            }
+          } else if (typeof pc === 'string' && pc.trim()) {
+            return \`<span class="m-credit">\${escapeHtml(pc.trim())}</span>\`;
+          }
+          const cr = opt.credits;
+          if (typeof cr === 'string' && cr.trim()) {
+            return \`<span class="m-credit">\${escapeHtml(cr.trim())}</span>\`;
+          }
+          if (typeof cr === 'number' && Number.isFinite(cr)) {
+            return \`<span class="m-credit">x\${cr}</span>\`;
+          }
+          return '';
+        };
+        const creditHtml = renderCreditHtml(o);
         const editHtml = (o.configurable || o.configIssue) && typeof provider.onAction === 'function'
           ? \`<span class="m-edit-btn" data-edit-id="\${escapeHtml(o.id)}" title="配置此模型">⚙</span>\`
           : '';
@@ -1406,9 +1444,10 @@ export function buildInjectorBootstrap() {
         const curWin = optimisticWin || activeOpt.selectedContextWindow || sel?.maxInputTokens || activeOpt.defaultContextWindow;
         const winPal = activeSliderPalette(activeOpt);
         winHtml = \`
-          <div class="m-win-bar" style="border-color: color-mix(in srgb, \${winPal.dot} 32%, var(--wb-border));">
+          <div class="m-win-bar" style="border-color: color-mix(in srgb, \${winPal.dot} 32%, var(--wb-border)); --wb-win-accent: \${winPal.dot};">
             <span class="m-win-label">上下文窗口</span>
-            <div class="m-win-btns">
+            <div class="m-win-btns" id="m-win-btns">
+              <span class="m-win-thumb" id="m-win-thumb"></span>
               \${activeOpt.supportedContextWindows.map(w => \`
                 <button type="button" class="m-win-btn\${w === curWin ? ' active' : ''}" data-win="\${w}">\${fmtWindow(w)}</button>
               \`).join('')}
@@ -1548,15 +1587,64 @@ export function buildInjectorBootstrap() {
         });
       }
 
+      // Position / smoothly slide context window capsule thumb
+      const positionWinThumb = (animate = false) => {
+        const btnsWrap = modelPop.querySelector('#m-win-btns');
+        const thumbEl = modelPop.querySelector('#m-win-thumb');
+        const activeBtn = btnsWrap?.querySelector('.m-win-btn.active');
+        if (!btnsWrap || !thumbEl || !activeBtn) return;
+        const targetLeft = activeBtn.offsetLeft;
+        const targetWidth = activeBtn.offsetWidth;
+        if (!targetWidth) return;
+        const prev = state.winThumbPos;
+        const sameModel = prev && prev.modelId === activeOpt?.id && prev.left != null && prev.width != null;
+        if (animate && sameModel && (Math.abs(prev.left - targetLeft) > 0.5 || Math.abs(prev.width - targetWidth) > 0.5)) {
+          thumbEl.style.transition = 'none';
+          thumbEl.style.opacity = '1';
+          thumbEl.style.width = prev.width + 'px';
+          thumbEl.style.transform = \`translate3d(\${prev.left}px, 0, 0)\`;
+          void thumbEl.offsetWidth;
+          thumbEl.style.transition = '';
+          requestAnimationFrame(() => {
+            thumbEl.style.width = targetWidth + 'px';
+            thumbEl.style.transform = \`translate3d(\${targetLeft}px, 0, 0)\`;
+          });
+        } else {
+          if (!animate) thumbEl.style.transition = 'none';
+          thumbEl.style.opacity = '1';
+          thumbEl.style.width = targetWidth + 'px';
+          thumbEl.style.transform = \`translate3d(\${targetLeft}px, 0, 0)\`;
+          if (!animate) {
+            void thumbEl.offsetWidth;
+            thumbEl.style.transition = '';
+          }
+        }
+        state.winThumbPos = { modelId: activeOpt?.id || null, left: targetLeft, width: targetWidth };
+      };
+      requestAnimationFrame(() => positionWinThumb(true));
+
       // Bind context window quick buttons
       for (const wb of modelPop.querySelectorAll('.m-win-btn')) {
         wb.addEventListener('click', (e) => {
           e.stopPropagation();
           const win = Number(wb.getAttribute('data-win'));
           if (activeOpt && Number.isFinite(win)) {
+            const btnsWrap = modelPop.querySelector('#m-win-btns');
+            const thumbEl = modelPop.querySelector('#m-win-thumb');
+            btnsWrap?.querySelectorAll('.m-win-btn').forEach(b => b.classList.toggle('active', b === wb));
+            if (thumbEl && wb.offsetWidth) {
+              thumbEl.style.opacity = '1';
+              thumbEl.style.width = wb.offsetWidth + 'px';
+              thumbEl.style.transform = \`translate3d(\${wb.offsetLeft}px, 0, 0)\`;
+              state.winThumbPos = { modelId: activeOpt.id, left: wb.offsetLeft, width: wb.offsetWidth };
+            }
             commitContextWindow(getModelContext(), activeOpt, win);
-            refreshModelUiNow();
             triggerDitherSweep(modelPop, activeSliderPalette(activeOpt).dither, 'lr');
+            clearTimeout(state.winSyncTimer);
+            state.winSyncTimer = setTimeout(() => {
+              renderModelCapsuleButton();
+              if (state.modelOpen) renderModelPopover(false);
+            }, 460);
           }
         });
       }
