@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.5.0';
+export const UI_VERSION = 'wb-capsule-1.5.1';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -71,6 +71,7 @@ export function buildInjectorBootstrap() {
       ditherSurge: 0,
       ditherTiltX: 0,
       lastPtrX: null,
+      sweepMap: new WeakMap(),
       ditherPalette: [[66,14,40],[157,23,77],[244,63,116],[255,196,216]],
     };
 
@@ -595,6 +596,11 @@ export function buildInjectorBootstrap() {
           position: absolute; inset: 0; width: 100%; height: 100%;
           image-rendering: pixelated; pointer-events: none; display: block;
         }
+        .wb-sweep-canvas {
+          position: absolute; inset: 0; width: 100%; height: 100%;
+          image-rendering: pixelated; pointer-events: none; display: block;
+          z-index: 30; border-radius: inherit;
+        }
         .ctx-dither-banner {
           position: relative; height: 56px; margin: -12px -14px 10px;
           border-radius: 12px 12px 0 0; overflow: hidden;
@@ -821,6 +827,104 @@ export function buildInjectorBootstrap() {
       }
     }
 
+    function triggerDitherSweep(popEl, palette, direction = 'lr') {
+      const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
+      if (!isDither || reduceMotion() || !popEl || !popEl.classList.contains('open')) return;
+      const rect = popEl.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+
+      const prev = state.sweepMap.get(popEl);
+      if (prev?.raf) cancelAnimationFrame(prev.raf);
+
+      let canvas = popEl.querySelector(':scope > .wb-sweep-canvas');
+      if (!canvas) {
+        canvas = document.createElement('canvas');
+        canvas.className = 'wb-sweep-canvas';
+        popEl.appendChild(canvas);
+      }
+      const cell = 5;
+      const cw = Math.max(24, Math.round(rect.width / cell));
+      const ch = Math.max(24, Math.round(rect.height / cell));
+      if (canvas.width !== cw) canvas.width = cw;
+      if (canvas.height !== ch) canvas.height = ch;
+
+      const ctx2d = canvas.getContext('2d');
+      if (!ctx2d) return;
+      const pal = palette || state.ditherPalette;
+      const c0 = pal[0], c1 = pal[1], c2 = pal[2], c3 = pal[3];
+      const light = isLightTheme();
+      const duration = 520;
+      const startTime = performance.now();
+
+      const drawSweep = (now) => {
+        if (!popEl.classList.contains('open') || !canvas.isConnected) {
+          state.sweepMap.delete(popEl);
+          return;
+        }
+        const t = Math.min(1, (now - startTime) / duration);
+        const eased = 1 - Math.pow(1 - t, 2.2);
+        const front = -0.20 + eased * 1.48;
+        const img = ctx2d.createImageData(cw, ch);
+        const data = img.data;
+        const bandWidth = 0.28;
+
+        for (let y = 0; y < ch; y++) {
+          const ny = (y + 0.5) / ch;
+          const rowOff = (y & 3) * 4;
+          for (let x = 0; x < cw; x++) {
+            const nx = (x + 0.5) / cw;
+            const axis = direction === 'bt' ? (1 - ny) : nx;
+            const perp = direction === 'bt' ? nx : ny;
+            const wobble = Math.sin(perp * 8.5 + eased * 7.5) * 0.065 + Math.cos(perp * 15.0 - eased * 5.0) * 0.03;
+            const dist = front - (axis + wobble);
+            if (dist < -0.05 || dist > bandWidth) continue;
+
+            const bayer = (BAYER4[rowOff + (x & 3)] + 0.5) / 16;
+            const idx = (y * cw + x) * 4;
+            let intensity = 0;
+            let isLeading = false;
+            if (dist < 0.035) {
+              intensity = 1 - Math.abs(dist) / 0.05;
+              isLeading = dist > -0.015;
+            } else {
+              const tail = 1 - (dist - 0.035) / (bandWidth - 0.035);
+              intensity = Math.max(0, tail * tail);
+            }
+            const fadeOut = t > 0.78 ? (1 - (t - 0.78) / 0.22) : 1;
+            intensity *= fadeOut;
+
+            if (isLeading && intensity > bayer * 0.55) {
+              data[idx] = c3[0]; data[idx + 1] = c3[1]; data[idx + 2] = c3[2];
+              data[idx + 3] = Math.round((light ? 210 : 245) * fadeOut);
+            } else {
+              const scaled = intensity * 3.2;
+              const band = Math.floor(scaled);
+              const frac = scaled - band;
+              const pick = band + (frac > bayer ? 1 : 0);
+              if (pick > 0) {
+                const col = pick === 1 ? c0 : (pick === 2 ? c1 : c2);
+                data[idx] = col[0]; data[idx + 1] = col[1]; data[idx + 2] = col[2];
+                data[idx + 3] = Math.round((light ? 175 : 225) * Math.min(1, 0.45 + intensity));
+              }
+            }
+          }
+        }
+        ctx2d.putImageData(img, 0, 0);
+
+        if (t < 1) {
+          const raf = requestAnimationFrame(drawSweep);
+          state.sweepMap.set(popEl, { raf });
+        } else {
+          ctx2d.clearRect(0, 0, cw, ch);
+          canvas.remove();
+          state.sweepMap.delete(popEl);
+        }
+      };
+
+      const raf = requestAnimationFrame(drawSweep);
+      state.sweepMap.set(popEl, { raf });
+    }
+
     function attachCardTilt(popEl) {
       popEl.addEventListener('pointermove', (e) => {
         const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
@@ -873,6 +977,7 @@ export function buildInjectorBootstrap() {
 
     function positionPopover(popEl, anchorEl, alignRight = false) {
       if (!anchorEl || !anchorEl.isConnected) return;
+      const wasOpen = popEl.classList.contains('open');
       const r = anchorEl.getBoundingClientRect();
       popEl.classList.add('open');
       const pw = popEl.offsetWidth || 280;
@@ -886,6 +991,7 @@ export function buildInjectorBootstrap() {
       popEl.style.left = Math.round(left) + 'px';
       popEl.style.top = Math.round(top) + 'px';
       ensureDitherLoop();
+      if (!wasOpen) triggerDitherSweep(popEl, state.ditherPalette, 'bt');
     }
 
     let ctxHost = null;
@@ -1438,6 +1544,7 @@ export function buildInjectorBootstrap() {
           if (!target || target.disabled) return;
           commitSelectModel(getModelContext(), target);
           refreshModelUiNow();
+          triggerDitherSweep(modelPop, activeSliderPalette(target).dither, 'lr');
         });
       }
 
@@ -1449,6 +1556,7 @@ export function buildInjectorBootstrap() {
           if (activeOpt && Number.isFinite(win)) {
             commitContextWindow(getModelContext(), activeOpt, win);
             refreshModelUiNow();
+            triggerDitherSweep(modelPop, activeSliderPalette(activeOpt).dither, 'lr');
           }
         });
       }
@@ -1459,6 +1567,7 @@ export function buildInjectorBootstrap() {
         if (!activeOpt) return;
         commitThinkingToggle(getModelContext(), activeOpt, isOff);
         refreshModelUiNow();
+        triggerDitherSweep(modelPop, activeSliderPalette(activeOpt).dither, 'lr');
       });
 
       // Bind effort slider drag & right-click theme cycle
@@ -1541,7 +1650,11 @@ export function buildInjectorBootstrap() {
         localStorage.setItem(SKIN_STORAGE_KEY, nextS.id);
         syncThemeAttr();
         renderModelPopover(false);
-        if (ctxPop.classList.contains('open')) renderCtxPopover();
+        triggerDitherSweep(modelPop, state.ditherPalette, 'lr');
+        if (ctxPop.classList.contains('open')) {
+          renderCtxPopover();
+          triggerDitherSweep(ctxPop, state.ditherPalette, 'lr');
+        }
       });
 
       modelPop.querySelector('#m-cycle-effect')?.addEventListener('click', (e) => {
@@ -1551,7 +1664,11 @@ export function buildInjectorBootstrap() {
         state.effectStyle = nextE.id;
         localStorage.setItem(EFFECT_STORAGE_KEY, nextE.id);
         renderModelPopover(false);
-        if (ctxPop.classList.contains('open')) renderCtxPopover();
+        triggerDitherSweep(modelPop, state.ditherPalette, 'lr');
+        if (ctxPop.classList.contains('open')) {
+          renderCtxPopover();
+          triggerDitherSweep(ctxPop, state.ditherPalette, 'lr');
+        }
       });
 
       modelPop.querySelector('#m-cycle-theme')?.addEventListener('click', (e) => {
@@ -1561,7 +1678,11 @@ export function buildInjectorBootstrap() {
         state.sliderTheme = nextT.id;
         localStorage.setItem(THEME_STORAGE_KEY, nextT.id);
         renderModelPopover(false);
-        if (ctxPop.classList.contains('open')) renderCtxPopover();
+        triggerDitherSweep(modelPop, state.ditherPalette, 'lr');
+        if (ctxPop.classList.contains('open')) {
+          renderCtxPopover();
+          triggerDitherSweep(ctxPop, state.ditherPalette, 'lr');
+        }
       });
 
       modelPop.querySelector('#m-toggle-filter')?.addEventListener('click', (e) => {
