@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.0';
+export const UI_VERSION = 'wb-capsule-1.6.1';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -1517,14 +1517,21 @@ export function buildInjectorBootstrap() {
       const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
       state.ditherPalette = sPal.dither;
       state.ditherEnergy = isOff ? 0.25 : (steps.length <= 1 ? 0.85 : (0.35 + (curIdx / (steps.length - 1)) * 0.65));
+      const calcSliderGeom = (idx, offNow) => {
+        const ratio = steps.length <= 1 ? 1 : (idx / (steps.length - 1));
+        const thumbLeft = \`calc(15px + (100% - 30px) * \${ratio})\`;
+        const fillWidth = (steps.length <= 1 || (!offNow && idx >= steps.length - 1))
+          ? '100%'
+          : (offNow ? '30px' : \`calc(30px + (100% - 30px) * \${ratio})\`);
+        return { thumbLeft, fillWidth };
+      };
       let effortHtml = '';
       if (steps.length > 0) {
-        const thumbPct = steps.length === 1 ? 86 : (8 + (curIdx / (steps.length - 1)) * 84);
-        const fillPct = steps.length === 1 ? 100 : (isOff ? 14 : Math.max(16, thumbPct + 4));
+        const { thumbLeft, fillWidth } = calcSliderGeom(curIdx, isOff);
         const ticksHtml = steps.length > 1
           ? steps.map((_, idx) => {
-              const p = 8 + (idx / (steps.length - 1)) * 84;
-              return idx === curIdx ? '' : \`<span class="m-tick" style="left:\${p}%"></span>\`;
+              const rTick = idx / (steps.length - 1);
+              return idx === curIdx ? '' : \`<span class="m-tick" style="left:calc(15px + (100% - 30px) * \${rTick})"></span>\`;
             }).join('')
           : '';
         const thinkPillHtml = activeOpt?.canDisableThinking
@@ -1544,11 +1551,11 @@ export function buildInjectorBootstrap() {
               <span class="m-effort-val" id="m-eff-val" style="color:\${isOff ? 'var(--wb-ink-3)' : sPal.text}">\${EFFORT_LABELS[steps[curIdx]] || curEff || ''}</span>
             </div>
             <div class="m-slider\${isOff ? ' is-off' : ''}" id="m-slider" title="点击或拖动切换思考强度 · 右键切换配色" style="box-shadow: 0 0 18px \${sPal.glow};">
-              <div class="m-slider-fill" id="m-slider-fill" style="width:\${fillPct}%;\${fillBgStyle}">
+              <div class="m-slider-fill" id="m-slider-fill" style="width:\${fillWidth};\${fillBgStyle}">
                 \${fillInnerHtml}
               </div>
               <div class="m-slider-ticks">\${ticksHtml}</div>
-              <div class="m-slider-thumb" id="m-slider-thumb" style="left:\${thumbPct}%;"></div>
+              <div class="m-slider-thumb" id="m-slider-thumb" style="left:\${thumbLeft};"></div>
             </div>
           </div>
         \`;
@@ -1753,17 +1760,17 @@ export function buildInjectorBootstrap() {
         const idxFromClientX = (clientX) => {
           if (steps.length <= 1) return 0;
           const rect = slider.getBoundingClientRect();
-          const ratio = Math.max(0, Math.min(1, (clientX - rect.left - rect.width * 0.08) / (rect.width * 0.84)));
+          const usable = Math.max(1, rect.width - 30);
+          const ratio = Math.max(0, Math.min(1, (clientX - rect.left - 15) / usable));
           return Math.round(ratio * (steps.length - 1));
         };
 
         const previewIdx = (idx) => {
           const step = steps[idx];
           const offNow = step === 'off';
-          const thumbPct = steps.length === 1 ? 86 : (8 + (idx / (steps.length - 1)) * 84);
-          const fillPct = steps.length === 1 ? 100 : (offNow ? 14 : Math.max(16, thumbPct + 4));
-          thumb.style.left = thumbPct + '%';
-          fill.style.width = fillPct + '%';
+          const { thumbLeft, fillWidth } = calcSliderGeom(idx, offNow);
+          thumb.style.left = thumbLeft;
+          fill.style.width = fillWidth;
           slider.classList.toggle('is-off', offNow);
           valEl.textContent = EFFORT_LABELS[step] || step;
           valEl.style.color = offNow ? 'var(--wb-ink-3)' : sPal.text;
