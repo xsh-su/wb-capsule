@@ -1,4 +1,4 @@
-export const UI_VERSION = 'wb-capsule-1.6.5';
+export const UI_VERSION = 'wb-capsule-1.6.6';
 
 export function buildInjectorBootstrap() {
   const script = `(() => {
@@ -10,6 +10,9 @@ export function buildInjectorBootstrap() {
 
     const THEME_STORAGE_KEY = 'wb-capsule:slider-theme';
     const EFFECT_STORAGE_KEY = 'wb-capsule:effect-style';
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)');
+    let savedEffect = localStorage.getItem(EFFECT_STORAGE_KEY);
+    const preferredEffect = () => savedEffect || (reducedMotion.matches ? 'static' : 'dither-ocean');
     const SKIN_STORAGE_KEY = 'wb-capsule:card-skin';
     const FILTER_MODE_KEY = 'wb-capsule:filter-compact';
     const CARD_SKINS = [
@@ -54,7 +57,7 @@ export function buildInjectorBootstrap() {
       ctxHover: false,
       modelOpen: false,
       sliderTheme: localStorage.getItem(THEME_STORAGE_KEY) || 'auto',
-      effectStyle: localStorage.getItem(EFFECT_STORAGE_KEY) || 'dither-ocean',
+      effectStyle: preferredEffect(),
       cardSkin: localStorage.getItem(SKIN_STORAGE_KEY) || 'obsidian',
       compactList: localStorage.getItem(FILTER_MODE_KEY) === '1',
       closeTimer: null,
@@ -65,14 +68,10 @@ export function buildInjectorBootstrap() {
       lastScrollModelId: null,
       lastEffortByModel: {},
       pendingWin: null,
-      ditherRaf: 0,
-      ditherTimer: 0,
-      ditherLastFrame: 0,
       ditherPhase: 0,
       ditherEnergy: 0.85,
       ditherSurge: 0,
       ditherTiltX: 0,
-      lastPtrX: null,
       sweepMap: new WeakMap(),
       winThumbPos: { modelId: null, left: null, width: null },
       winSyncTimer: null,
@@ -219,7 +218,7 @@ export function buildInjectorBootstrap() {
         ? sel.isThinking
         : defaultIsThinking(opt);
       if (opt.canDisableThinking && isThinking === false) return 'off';
-      if (!opt.supportsReasoning && !Array.isArray(opt.supportedEfforts)?.length) return null;
+      if (!opt.supportsReasoning && !(Array.isArray(opt.supportedEfforts) && opt.supportedEfforts.length)) return null;
       return (sel?.id === opt.id ? sel.reasoningEffort : null) || opt.reasoningEffort || opt.defaultEffort || 'high';
     }
 
@@ -341,7 +340,7 @@ export function buildInjectorBootstrap() {
         --wb-hairline: rgba(15, 23, 42, 0.08);
         --wb-ink-1: rgba(15, 23, 42, 0.92);
         --wb-ink-2: rgba(15, 23, 42, 0.62);
-        --wb-ink-3: rgba(15, 23, 42, 0.44);
+        --wb-ink-3: #475569;
         --wb-track: rgba(15, 23, 42, 0.09);
         --wb-shadow: 0 12px 32px rgba(15, 23, 42, 0.16), 0 2px 8px rgba(15, 23, 42, 0.08);
       }
@@ -385,7 +384,7 @@ export function buildInjectorBootstrap() {
         --wb-hairline: rgba(5, 150, 105, 0.14);
         --wb-ink-1: rgba(6, 54, 40, 0.94);
         --wb-ink-2: rgba(6, 78, 59, 0.68);
-        --wb-ink-3: rgba(6, 95, 70, 0.48);
+        --wb-ink-3: #355d50;
       }
       * { box-sizing: border-box; }
     \`;
@@ -441,12 +440,14 @@ export function buildInjectorBootstrap() {
           to { opacity: 1; transform: translateY(0) scale(1); }
         }
         /* Context Popover */
-        .ctx-pop { width: 280px; padding: 12px 14px; }
-        .ctx-cache-block { padding-bottom: 9px; margin-bottom: 9px; border-bottom: 1px solid var(--wb-hairline); display: flex; flex-direction: column; gap: 4px; }
+        .ctx-pop { width: 280px; padding: 12px 14px; font-variant-numeric: tabular-nums; }
+        .ctx-metrics { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: 12px; margin: 2px 0 9px; }
+        .ctx-metric { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+        .ctx-metric + .ctx-metric { border-inline-start: 1px solid var(--wb-hairline); padding-inline-start: 12px; }
+        .ctx-metric-label, .ctx-metric-detail { color: var(--wb-ink-2); font-size: 12px; }
+        .ctx-metric-value { color: var(--wb-ink-1); font-weight: 650; font-size: 22px; line-height: 1.2; }
+        .ctx-metric-value.cold { text-decoration: line-through; }
         .ctx-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-        .ctx-cache-main { display: inline-flex; align-items: center; gap: 6px; color: var(--wb-ink-1); font-weight: 500; font-size: 12.5px; }
-        .ctx-cache-pct { font-variant-numeric: tabular-nums; font-weight: 500; }
-        .ctx-cache-pct.cold { text-decoration: line-through; color: var(--wb-ink-2); }
         .ctx-cache-status { display: inline-flex; align-items: center; font-size: 12px; }
         .ctx-sub-row { display: flex; align-items: center; justify-content: space-between; font-size: 12px; color: var(--wb-ink-2); font-variant-numeric: tabular-nums; }
         .ctx-sub-val { color: var(--wb-ink-1); font-weight: 500; }
@@ -631,7 +632,7 @@ export function buildInjectorBootstrap() {
           z-index: 30 !important; border-radius: inherit;
         }
         .ctx-dither-banner {
-          position: relative; height: 56px; margin: -12px -14px 10px;
+          position: relative; height: 30px; margin: -12px -14px 8px;
           border-radius: 12px 12px 0 0; overflow: hidden;
           background: rgba(7, 8, 13, 0.92);
           border-bottom: 1px solid var(--wb-hairline);
@@ -658,11 +659,11 @@ export function buildInjectorBootstrap() {
           backdrop-filter: blur(6px);
         }
         :host([data-theme="light"]) .dither-tag {
-          background: rgba(255, 255, 255, 0.82); color: rgba(18, 22, 34, 0.88);
+          background: #f8fafc; color: #1e293b;
           border-color: rgba(18, 22, 34, 0.14);
         }
         .m-dither-banner {
-          position: relative; height: 38px; margin: -6px -6px 6px;
+          position: relative; height: 28px; margin: -6px -6px 6px;
           border-radius: 12px 12px 0 0; overflow: hidden;
           background: rgba(7, 8, 13, 0.92);
           border-bottom: 1px solid var(--wb-hairline);
@@ -708,12 +709,13 @@ export function buildInjectorBootstrap() {
           background: #34d399; margin-right: 4px; vertical-align: middle;
           box-shadow: 0 0 6px rgba(52, 211, 153, 0.75);
         }
-        .m-fx-chip:focus-visible, .m-win-btn:focus-visible, .m-foot-link:focus-visible, .m-think-pill:focus-visible, .m-item:focus-visible {
+        .m-slider:focus-visible, .m-fx-chip:focus-visible, .m-win-btn:focus-visible, .m-foot-link:focus-visible, .m-think-pill:focus-visible, .m-item:focus-visible {
           outline: 1.5px solid color-mix(in srgb, var(--wb-accent, #38bdf8) 72%, #ffffff);
           outline-offset: 1px;
         }
         :host([data-motion="static"]) .pop { animation: none !important; transition: none !important; transform: none !important; }
         :host([data-motion="static"]) .m-slider-streaks i { animation: none !important; opacity: 0.42 !important; }
+        :host([data-motion="static"]) .ctx-seg,
         :host([data-motion="static"]) .m-win-thumb,
         :host([data-motion="static"]) .m-slider-fill,
         :host([data-motion="static"]) .m-slider-thumb,
@@ -822,17 +824,6 @@ export function buildInjectorBootstrap() {
       ctx2d.putImageData(img, 0, 0);
     }
 
-    function stopDitherLoop() {
-      if (state.ditherRaf) {
-        cancelAnimationFrame(state.ditherRaf);
-        state.ditherRaf = 0;
-      }
-      if (state.ditherTimer) {
-        clearInterval(state.ditherTimer);
-        state.ditherTimer = 0;
-      }
-    }
-
     function syncCanvasGrid(canvas, cellPx = 2.5) {
       if (!canvas) return;
       const rect = canvas.getBoundingClientRect();
@@ -864,56 +855,17 @@ export function buildInjectorBootstrap() {
       }
     }
 
-    function ensureDitherLoop() {
-      const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-      const anyOpen = modelPop.classList.contains('open') || ctxPop.classList.contains('open');
-      if (!isDither || !anyOpen || isStaticMode()) {
-        stopDitherLoop();
-        if (!isDither || isStaticMode()) {
-          ctxPop.style.transform = '';
-          modelPop.style.transform = '';
-        }
-        return;
-      }
-      // Paint immediately so frame 0 is never blank
-      paintDitherOnce();
-      const stepFrame = (now) => {
-        const stillOpen = modelPop.classList.contains('open') || ctxPop.classList.contains('open');
-        const stillDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-        if (!stillOpen || !stillDither || isStaticMode()) {
-          stopDitherLoop();
-          return false;
-        }
-        if (!state.ditherLastFrame || now - state.ditherLastFrame >= 33) {
-          const dt = state.ditherLastFrame ? Math.min(0.08, (now - state.ditherLastFrame) / 1000) : 0.033;
-          state.ditherLastFrame = now;
-          state.ditherPhase += dt * (0.52 + state.ditherEnergy * 0.34 + state.ditherSurge * 0.65);
-          state.ditherSurge *= Math.pow(0.14, dt);
-          if (state.ditherSurge < 0.005) state.ditherSurge = 0;
-          state.ditherTiltX *= Math.pow(0.18, dt);
-          if (Math.abs(state.ditherTiltX) < 0.005) state.ditherTiltX = 0;
-          paintDitherOnce();
-        }
-        return true;
-      };
-      const tickFrame = (now) => {
-        if (stepFrame(now)) {
-          state.ditherRaf = requestAnimationFrame(tickFrame);
-        }
-      };
-      if (!state.ditherRaf) {
-        state.ditherLastFrame = performance.now();
-        state.ditherRaf = requestAnimationFrame(tickFrame);
-      }
-      // Watchdog fallback for Windows remote desktop / throttled rAF environments (stops immediately on close)
-      if (!state.ditherTimer) {
-        state.ditherTimer = setInterval(() => {
-          const now = performance.now();
-          if (!state.ditherLastFrame || now - state.ditherLastFrame >= 120) {
-            stepFrame(now);
-          }
-        }, 42);
-      }
+    // The backdrop is still; only intentional state changes play a sweep.
+    function refreshDitherBackdrop() {
+      if (state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines') paintDitherOnce();
+    }
+
+    function cancelDitherSweep(popEl) {
+      const entry = state.sweepMap.get(popEl);
+      if (entry?.raf) cancelAnimationFrame(entry.raf);
+      if (entry?.timer) clearInterval(entry.timer);
+      state.sweepMap.delete(popEl);
+      popEl.querySelector(':scope > .wb-sweep-canvas')?.remove();
     }
 
     function triggerDitherSweep(popEl, palette, direction = 'lr') {
@@ -922,9 +874,7 @@ export function buildInjectorBootstrap() {
       const rect = popEl.getBoundingClientRect();
       if (!rect.width || !rect.height) return;
 
-      const prev = state.sweepMap.get(popEl);
-      if (prev?.raf) cancelAnimationFrame(prev.raf);
-      if (prev?.timer) clearInterval(prev.timer);
+      cancelDitherSweep(popEl);
 
       let canvas = popEl.querySelector(':scope > .wb-sweep-canvas');
       if (!canvas) {
@@ -947,8 +897,8 @@ export function buildInjectorBootstrap() {
       const startTime = performance.now();
 
       const drawSweep = (now) => {
-        if (!popEl.classList.contains('open') || !canvas.isConnected) {
-          state.sweepMap.delete(popEl);
+        if (!popEl.classList.contains('open') || !canvas.isConnected || isStaticMode()) {
+          cancelDitherSweep(popEl);
           return;
         }
         const t = Math.min(1, (now - startTime) / duration);
@@ -1024,44 +974,13 @@ export function buildInjectorBootstrap() {
         if (!entry) { clearInterval(timer); return; }
         const now = performance.now();
         if (!entry.lastTick || now - entry.lastTick >= 90) {
+          if (entry.raf) cancelAnimationFrame(entry.raf);
           drawSweep(now);
         }
       }, 36);
       const raf = requestAnimationFrame(drawSweep);
       state.sweepMap.set(popEl, { raf, timer, lastTick: startTime });
     }
-
-    function attachCardTilt(popEl) {
-      popEl.addEventListener('pointermove', (e) => {
-        const isDither = state.effectStyle === 'dither-ocean' || state.effectStyle === 'dither-lines';
-        if (!isDither || isStaticMode() || !popEl.classList.contains('open')) {
-          popEl.style.transform = '';
-          return;
-        }
-        const rect = popEl.getBoundingClientRect();
-        if (!rect.width || !rect.height) return;
-        const rx = ((e.clientX - rect.left) / rect.width) * 2 - 1;
-        const ry = ((e.clientY - rect.top) / rect.height) * 2 - 1;
-        const compactScreen = window.innerWidth < 760 || window.innerHeight < 600;
-        const maxY = compactScreen ? 2.4 : 4.2;
-        const maxX = compactScreen ? 2.0 : 3.4;
-        const degY = (rx * maxY).toFixed(2);
-        const degX = (-ry * maxX).toFixed(2);
-        popEl.style.transform = \`perspective(820px) rotateX(\${degX}deg) rotateY(\${degY}deg)\`;
-        if (state.lastPtrX != null) {
-          const dx = e.clientX - state.lastPtrX;
-          state.ditherSurge = Math.min(0.65, state.ditherSurge + Math.min(0.18, Math.abs(dx) * 0.008));
-          state.ditherTiltX = Math.max(-0.75, Math.min(0.75, rx * 0.65 + Math.max(-0.3, Math.min(0.3, dx * 0.02))));
-        }
-        state.lastPtrX = e.clientX;
-      });
-      popEl.addEventListener('pointerleave', () => {
-        popEl.style.transform = '';
-        state.lastPtrX = null;
-      });
-    }
-    attachCardTilt(ctxPop);
-    attachCardTilt(modelPop);
 
     ctxPop.addEventListener('pointerenter', () => {
       clearTimeout(state.closeTimer);
@@ -1079,7 +998,7 @@ export function buildInjectorBootstrap() {
       state.closeTimer = setTimeout(() => {
         if (!state.ctxHover && !state.ctxPinned) {
           ctxPop.classList.remove('open');
-          ensureDitherLoop();
+          refreshDitherBackdrop();
         }
       }, 150);
     }
@@ -1108,7 +1027,7 @@ export function buildInjectorBootstrap() {
       if (top + ph > vh - margin) top = Math.max(margin, vh - ph - margin);
       popEl.style.left = Math.round(left) + 'px';
       popEl.style.top = Math.round(top) + 'px';
-      ensureDitherLoop();
+      refreshDitherBackdrop();
       if (!wasOpen) triggerDitherSweep(popEl, state.ditherPalette, 'bt');
     }
 
@@ -1276,7 +1195,7 @@ export function buildInjectorBootstrap() {
       modelPop.classList.remove('open');
       modelPop.style.transform = '';
       modelBtnShadow?.getElementById('wb-model-btn')?.classList.remove('open');
-      ensureDitherLoop();
+      refreshDitherBackdrop();
     }
 
     function openNativeModelMenu() {
@@ -1365,7 +1284,7 @@ export function buildInjectorBootstrap() {
             : '<span class="ctx-cache-status" style="color:#34d399" title="缓存处于热态">✓</span>';
 
       const missText = t.cacheMissCount > 0 ? \` (\${t.cacheMissCount} 未命中)\` : '';
-      const cachePctText = t.lastCachePct !== null ? \`\${Math.round(t.lastCachePct)}%\${missText}\` : '—';
+      const cachePctText = t.lastCachePct !== null ? \`\${Math.round(t.lastCachePct)}%\` : '—';
       const totalCacheHtml = t.totalCachePct !== null
         ? \`<div class="ctx-sub-row"><span>累计缓存</span><span class="ctx-sub-val">\${t.totalCachePct.toFixed(1)}% · \${fmtTokens(t.totalCacheRead)}</span></div>\`
         : '';
@@ -1405,25 +1324,21 @@ export function buildInjectorBootstrap() {
 
       ctxBody.innerHTML = \`
         \${ditherBannerHtml}
-        <div class="ctx-cache-block">
-          <div class="ctx-row">
-            <div class="ctx-cache-main">
-              <span>缓存</span>
-              <span class="ctx-cache-pct\${isCold ? ' cold' : ''}">\${cachePctText}</span>
-              \${statusHtml}
-            </div>
-            <span style="font-size:11.5px;color:var(--wb-ink-3)">\${t.lastCacheRead > 0 ? fmtTokens(t.lastCacheRead) : ''}</span>
+        <div class="ctx-metrics">
+          <div class="ctx-metric">
+            <span class="ctx-metric-label">上下文已用</span>
+            <strong class="ctx-metric-value">\${pctText}</strong>
+            <span class="ctx-metric-detail">\${fmtTokens(t.usedTokens)} / \${fmtWindow(t.maxTokens)}</span>
+            <span class="ctx-metric-detail">剩余 \${fmtTokens(t.remainingTokens)}</span>
           </div>
-          \${totalCacheHtml}
+          <div class="ctx-metric">
+            <span class="ctx-metric-label">缓存命中 \${statusHtml}</span>
+            <strong class="ctx-metric-value\${isCold ? ' cold' : ''}">\${cachePctText}</strong>
+            <span class="ctx-metric-detail">\${t.lastCacheRead > 0 ? fmtTokens(t.lastCacheRead) : ''}\${missText}</span>
+          </div>
         </div>
-        <div class="ctx-used-line">
-          <div><span class="ctx-used-pct">\${pctText}</span><span class="ctx-used-label">已用</span></div>
-          <div class="ctx-frac">\${fmtTokens(t.usedTokens)} / \${fmtWindow(t.maxTokens)}</div>
-        </div>
-        <div class="ctx-rem-line">
-          <span>剩余可用 \${fmtTokens(t.remainingTokens)}</span>
-          <span>\${creditText}</span>
-        </div>
+        \${totalCacheHtml}
+        <div class="ctx-rem-line"><span>\${creditText}</span></div>
         \${barHtml}
         \${listHtml}
         <div class="ctx-foot">
@@ -1431,7 +1346,7 @@ export function buildInjectorBootstrap() {
           <div>\${rightFoot}</div>
         </div>
       \`;
-      ensureDitherLoop();
+      refreshDitherBackdrop();
     }
 
     function renderModelCapsuleButton() {
@@ -1644,7 +1559,7 @@ export function buildInjectorBootstrap() {
               </div>
               <span class="m-effort-val" id="m-eff-val" style="color:\${isOff ? 'var(--wb-ink-3)' : sPal.text}">\${EFFORT_LABELS[steps[curIdx]] || curEff || ''}</span>
             </div>
-            <div class="m-slider\${isOff ? ' is-off' : ''}" id="m-slider" title="点击或拖动切换思考强度 · 右键切换配色" style="box-shadow: 0 0 18px \${sPal.glow};">
+            <div class="m-slider\${isOff ? ' is-off' : ''}" id="m-slider" role="slider" tabindex="0" aria-label="思考强度" aria-valuemin="0" aria-valuemax="\${steps.length - 1}" aria-valuenow="\${curIdx}" aria-valuetext="\${escapeHtml(EFFORT_LABELS[steps[curIdx]] || curEff || '')}" title="点击或拖动切换思考强度 · 右键切换配色" style="box-shadow: 0 0 8px \${sPal.glow};">
               <div class="m-slider-fill" id="m-slider-fill" style="width:\${fillWidth};\${fillBgStyle}">
                 \${fillInnerHtml}
               </div>
@@ -1867,6 +1782,8 @@ export function buildInjectorBootstrap() {
           fill.style.width = fillWidth;
           slider.classList.toggle('is-off', offNow);
           valEl.textContent = EFFORT_LABELS[step] || step;
+          slider.setAttribute('aria-valuenow', String(idx));
+          slider.setAttribute('aria-valuetext', valEl.textContent);
           valEl.style.color = offNow ? 'var(--wb-ink-3)' : sPal.text;
           state.ditherEnergy = offNow ? 0.25 : (steps.length <= 1 ? 0.85 : (0.35 + (idx / (steps.length - 1)) * 0.65));
         };
@@ -1903,7 +1820,12 @@ export function buildInjectorBootstrap() {
           refreshModelUiNow();
         };
         slider.addEventListener('pointerup', finishDrag);
-        slider.addEventListener('pointercancel', finishDrag);
+        slider.addEventListener('pointercancel', () => {
+          state.dragging = false;
+          state.dragValueIndex = null;
+          slider.classList.remove('dragging');
+          previewIdx(curIdx);
+        });
 
         slider.addEventListener('contextmenu', (e) => {
           e.preventDefault();
@@ -1936,7 +1858,10 @@ export function buildInjectorBootstrap() {
         const curE = EFFECT_STYLES.findIndex(f => f.id === state.effectStyle);
         const nextE = EFFECT_STYLES[(curE + 1) % EFFECT_STYLES.length];
         state.effectStyle = nextE.id;
-        localStorage.setItem(EFFECT_STORAGE_KEY, nextE.id);
+        savedEffect = nextE.id;
+        localStorage.setItem(EFFECT_STORAGE_KEY, savedEffect);
+        cancelDitherSweep(ctxPop);
+        cancelDitherSweep(modelPop);
         syncThemeAttr();
         renderModelPopover(false);
         triggerDitherSweep(modelPop, state.ditherPalette, 'lr');
@@ -2006,7 +1931,7 @@ export function buildInjectorBootstrap() {
         nextFocusEl?.focus?.({ preventScroll: true });
       }
 
-      ensureDitherLoop();
+      refreshDitherBackdrop();
     }
 
     function ensureMounted() {
@@ -2060,14 +1985,20 @@ export function buildInjectorBootstrap() {
         return;
       }
       if (!state.modelOpen) return;
-      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const target = e.composedPath()[0];
+      const sliderFocused = target?.id === 'm-slider';
+      if (target?.matches?.('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return;
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight' ||
+          (sliderFocused && ['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(e.key))) {
         const ctx = getModelContext();
         const { opt, sel } = resolveActiveSelection(ctx.provider, ctx.draftModel);
         const steps = getEffortSteps(opt);
         if (steps.length > 1) {
           e.preventDefault();
           const curIdx = Math.max(0, steps.indexOf(getCurrentEffort(opt, sel)));
-          const nextIdx = Math.max(0, Math.min(steps.length - 1, curIdx + (e.key === 'ArrowRight' ? 1 : -1)));
+          const delta = ['ArrowRight', 'ArrowUp'].includes(e.key) ? 1 : -1;
+          const nextIdx = e.key === 'Home' ? 0 : e.key === 'End' ? steps.length - 1 :
+            Math.max(0, Math.min(steps.length - 1, curIdx + delta));
           if (nextIdx !== curIdx) {
             commitEffortStep(ctx, opt, steps[nextIdx]);
             refreshModelUiNow();
@@ -2075,6 +2006,19 @@ export function buildInjectorBootstrap() {
         }
       }
     };
+
+    const onReducedMotionChange = () => {
+      if (savedEffect || state.effectStyle === preferredEffect()) return;
+      state.effectStyle = preferredEffect();
+      if (isStaticMode()) {
+        cancelDitherSweep(ctxPop);
+        cancelDitherSweep(modelPop);
+      }
+      syncThemeAttr();
+      if (state.modelOpen) renderModelPopover(false);
+      if (ctxPop.classList.contains('open')) renderCtxPopover();
+    };
+    reducedMotion.addEventListener('change', onReducedMotionChange);
 
     document.addEventListener('click', onDocClick, true);
     document.addEventListener('keydown', onKeyDown, true);
@@ -2107,7 +2051,9 @@ export function buildInjectorBootstrap() {
     };
 
     window.__wbCapsuleCleanup = () => {
-      stopDitherLoop();
+      cancelDitherSweep(ctxPop);
+      cancelDitherSweep(modelPop);
+      reducedMotion.removeEventListener('change', onReducedMotionChange);
       observer.disconnect();
       themeObserver.disconnect();
       document.removeEventListener('click', onDocClick, true);
